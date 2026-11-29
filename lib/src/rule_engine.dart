@@ -269,7 +269,8 @@ class RuleEngine {
     if (selector == 'segment') {
       final matchesMembers = _segmentMembershipComparer(comparer);
       if (matchesMembers != null) {
-        return _segmentMatches(values, contexts, matchesMembers);
+        // A missing or unreadable member list isn't an empty segment: nothing matches it.
+        return _isMemberList(condition, values) && _segmentMatches(values, contexts, matchesMembers);
       }
     }
 
@@ -391,18 +392,29 @@ class RuleEngine {
     }
   }
 
-  /// A segment's values are its member list, so every one of them counts. A context without
-  /// an identifier never matches, negated or not.
+  /// Whether every entry of a segment rule's values was read as a member.
+  bool _isMemberList(Map<String, dynamic> condition, List<_ConditionValue> members) {
+    final raw = condition['values'] ?? condition['value'];
+    if (raw is List) {
+      return !raw.contains(null) && members.length == raw.length;
+    }
+    return raw != null && members.length == 1;
+  }
+
+  /// A segment's values are its member list, so every one of them counts. With several
+  /// contexts, `equal` and `in` match when any of them is a member, and `notequal` and
+  /// `notin` only when none is. Contexts without an identifier don't count, and without an
+  /// identified context nothing matches, negated or not.
   bool _segmentMatches(List<_ConditionValue> members, List<Context> contexts, bool matchesMembers) {
-    final types = members.map((m) => m.type).whereType<String>().toSet();
-    // With no context of a listed type, an untyped member can still match the first one.
-    final context = _resolveContextForType(contexts, types) ?? _resolveAnyContext(contexts);
-    if (context == null || context.identifier.isEmpty) {
+    final identified = contexts.where((context) => context.identifier.isNotEmpty);
+    if (identified.isEmpty) {
       return false;
     }
 
-    final isMember = members.any(
-      (m) => (m.type == null || m.type == context.type) && m.identifier == context.identifier,
+    final isMember = identified.any(
+      (context) => members.any(
+        (m) => (m.type == null || m.type == context.type) && m.identifier == context.identifier,
+      ),
     );
 
     return isMember == matchesMembers;

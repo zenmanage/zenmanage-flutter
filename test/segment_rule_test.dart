@@ -18,7 +18,7 @@ void main() {
   // Each comparer, with whether it matches the segment's members.
   const comparers = {'equal': true, 'in': true, 'notequal': false, 'notin': false};
 
-  bool matches(String comparer, List<Map<String, dynamic>> values, List<Context> contexts) {
+  bool matchesCondition(Map<String, dynamic> condition, List<Context> contexts) {
     final rulesJson = jsonEncode({
       'flags': [
         {
@@ -31,7 +31,7 @@ void main() {
           },
           'rules': [
             {
-              'criteria': {'selector': 'segment', 'comparer': comparer, 'values': values},
+              'criteria': condition,
               'value': {
                 'value': {'boolean': true},
               },
@@ -43,6 +43,9 @@ void main() {
 
     return engine.evaluateFlag(flagKey: 'flag', rulesJson: rulesJson, contexts: contexts)!.value as bool;
   }
+
+  bool matches(String comparer, List<Map<String, dynamic>> values, List<Context> contexts) =>
+      matchesCondition({'selector': 'segment', 'comparer': comparer, 'values': values}, contexts);
 
   group('segment rules', () {
     for (final entry in comparers.entries) {
@@ -79,6 +82,63 @@ void main() {
 
         expect(matches(comparer, commaMember, [Context.user(id: 'x,y')]), matchesMembers);
         expect(matches(comparer, commaMember, [Context.user(id: 'x')]), !matchesMembers);
+      });
+
+      test('$comparer checks every context', () {
+        const mixed = <Map<String, dynamic>>[
+          {'identifier': 'b', 'type': 'user'},
+          {'identifier': 'acme', 'type': 'organization'},
+        ];
+        final organization = Context(type: 'organization', identifier: 'acme');
+
+        for (final contexts in [
+          [Context.user(id: 'z'), organization],
+          [organization, Context.user(id: 'z')],
+        ]) {
+          expect(matches(comparer, mixed, contexts), matchesMembers);
+        }
+        expect(
+          matches(comparer, mixed, [Context.user(id: 'z'), Context(type: 'organization', identifier: 'other')]),
+          !matchesMembers,
+        );
+      });
+
+      test('$comparer ignores a context without an identifier beside an identified one', () {
+        final contexts = [Context(type: 'user', identifier: ''), Context.user(id: 'a')];
+
+        expect(matches(comparer, members, contexts), matchesMembers);
+      });
+
+      test('$comparer never matches without a readable member list', () {
+        for (final condition in <Map<String, dynamic>>[
+          {},
+          {'values': null},
+          {'values': 7, 'value': null},
+          {
+            'values': [null],
+          },
+          {
+            'values': [
+              {'id': 'a'},
+            ],
+          },
+          {
+            'values': [
+              {'identifier': 'z', 'type': 'user'},
+              <String, dynamic>{},
+            ],
+          },
+        ]) {
+          final segment = {'selector': 'segment', 'comparer': comparer, ...condition};
+
+          expect(matchesCondition(segment, [Context.user(id: 'a')]), isFalse, reason: '$condition');
+        }
+      });
+
+      test('$comparer leaves a context rule with an empty value list unmatched', () {
+        final condition = {'selector': 'context', 'comparer': comparer, 'values': <dynamic>[]};
+
+        expect(matchesCondition(condition, [Context.user(id: 'a')]), isFalse);
       });
 
       test('$comparer never matches without a context', () {
