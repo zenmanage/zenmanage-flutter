@@ -264,6 +264,16 @@ class RuleEngine {
     }
 
     final values = _extractConditionValues(condition);
+
+    // Checked first: an empty segment has no values, and still has everyone outside it.
+    if (selector == 'segment') {
+      final matchesMembers = _segmentMembershipComparer(comparer);
+      if (matchesMembers != null) {
+        // A missing or unreadable member list isn't an empty segment: nothing matches it.
+        return _isMemberList(condition, values) && _segmentMatches(values, contexts, matchesMembers);
+      }
+    }
+
     if (values.isEmpty && _requiresExpectedValue(comparer)) {
       return false;
     }
@@ -363,6 +373,51 @@ class RuleEngine {
     }
 
     return false;
+  }
+
+  /// Whether a segment comparer matches the segment's members (`true`) or everyone else
+  /// (`false`). Null for a comparer that doesn't test membership.
+  bool? _segmentMembershipComparer(String comparer) {
+    switch (comparer.toLowerCase().replaceAll(RegExp('[-_]'), '')) {
+      case 'equal':
+      case 'equals':
+      case 'in':
+        return true;
+      case 'notequal':
+      case 'notequals':
+      case 'notin':
+        return false;
+      default:
+        return null;
+    }
+  }
+
+  /// Whether every entry of a segment rule's values was read as a member.
+  bool _isMemberList(Map<String, dynamic> condition, List<_ConditionValue> members) {
+    final raw = condition['values'] ?? condition['value'];
+    if (raw is List) {
+      return !raw.contains(null) && members.length == raw.length;
+    }
+    return raw != null && members.length == 1;
+  }
+
+  /// A segment's values are its member list, so every one of them counts. With several
+  /// contexts, `equal` and `in` match when any of them is a member, and `notequal` and
+  /// `notin` only when none is. Contexts without an identifier don't count, and without an
+  /// identified context nothing matches, negated or not.
+  bool _segmentMatches(List<_ConditionValue> members, List<Context> contexts, bool matchesMembers) {
+    final identified = contexts.where((context) => context.identifier.isNotEmpty);
+    if (identified.isEmpty) {
+      return false;
+    }
+
+    final isMember = identified.any(
+      (context) => members.any(
+        (m) => (m.type == null || m.type == context.type) && m.identifier == context.identifier,
+      ),
+    );
+
+    return isMember == matchesMembers;
   }
 
   List<_ConditionValue> _extractConditionValues(Map<String, dynamic> condition) {
