@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.0.2
+
+Released on 2026-11-29.
 
 ### Fixed
 - Fixed how `segment` rules test membership. `notequal` and `notin` matched members of the segment: with more than one member, every context passed. Both now match only contexts outside the segment, including when the segment is empty or has no member of the context's type. With several contexts, all of them are checked: `equal` and `in` match when any is a member, and `notequal` and `notin` only when none is. A member without a type now matches even when other members are typed and no context has one of those types. A rule whose member list is missing or can't be read matches nothing. `in` compares each identifier as a whole instead of splitting it at commas. `context` rules are unchanged.
