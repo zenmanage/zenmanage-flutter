@@ -264,6 +264,15 @@ class RuleEngine {
     }
 
     final values = _extractConditionValues(condition);
+
+    // Checked first: an empty segment has no values, and still has everyone outside it.
+    if (selector == 'segment') {
+      final matchesMembers = _segmentMembershipComparer(comparer);
+      if (matchesMembers != null) {
+        return _segmentMatches(values, contexts, matchesMembers);
+      }
+    }
+
     if (values.isEmpty && _requiresExpectedValue(comparer)) {
       return false;
     }
@@ -363,6 +372,40 @@ class RuleEngine {
     }
 
     return false;
+  }
+
+  /// Whether a segment comparer matches the segment's members (`true`) or everyone else
+  /// (`false`). Null for a comparer that doesn't test membership.
+  bool? _segmentMembershipComparer(String comparer) {
+    switch (comparer.toLowerCase().replaceAll(RegExp('[-_]'), '')) {
+      case 'equal':
+      case 'equals':
+      case 'in':
+        return true;
+      case 'notequal':
+      case 'notequals':
+      case 'notin':
+        return false;
+      default:
+        return null;
+    }
+  }
+
+  /// A segment's values are its member list, so every one of them counts. A context without
+  /// an identifier never matches, negated or not.
+  bool _segmentMatches(List<_ConditionValue> members, List<Context> contexts, bool matchesMembers) {
+    final types = members.map((m) => m.type).whereType<String>().toSet();
+    // With no context of a listed type, an untyped member can still match the first one.
+    final context = _resolveContextForType(contexts, types) ?? _resolveAnyContext(contexts);
+    if (context == null || context.identifier.isEmpty) {
+      return false;
+    }
+
+    final isMember = members.any(
+      (m) => (m.type == null || m.type == context.type) && m.identifier == context.identifier,
+    );
+
+    return isMember == matchesMembers;
   }
 
   List<_ConditionValue> _extractConditionValues(Map<String, dynamic> condition) {
