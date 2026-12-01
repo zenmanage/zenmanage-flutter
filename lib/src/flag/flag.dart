@@ -1,8 +1,6 @@
 /// Flag model for type-safe access to feature flag values
 library;
 
-import '../exceptions/exceptions.dart';
-
 /// Represents a feature flag with type-safe value accessors
 class Flag {
   /// Creates a flag with the given key, value, and type
@@ -21,123 +19,44 @@ class Flag {
   /// The type of the flag value (boolean, string, number, json)
   final String type;
 
-  /// Returns true if the flag is enabled (boolean true or truthy value)
-  bool isEnabled() {
-    if (type == 'boolean') {
-      return value is bool ? value as bool : false;
-    }
-    // For non-boolean types, consider it enabled if truthy
-    return _isTruthy(value);
-  }
+  /// Returns true only for a boolean flag that is on.
+  ///
+  /// Every other flag type returns `false`, whatever its value: a string or
+  /// number flag is never "enabled". Use [asBool] if you need to know whether
+  /// a non-boolean flag holds a value.
+  bool isEnabled() => value is bool && value as bool;
 
   /// Gets the raw flag value
   dynamic getValue() => value;
 
-  /// Converts the flag value to a boolean
+  /// The value of a boolean flag.
   ///
-  /// Throws [TypeConversionException] if conversion fails
-  bool asBool() {
-    try {
-      if (value is bool) {
-        return value as bool;
-      }
-      if (value is String) {
-        final str = (value as String).toLowerCase();
-        return str == 'true' || str == '1' || str == 'yes';
-      }
-      if (value is int) {
-        return (value as int) != 0;
-      }
-      if (value is double) {
-        return (value as double) != 0.0;
-      }
-      if (value is Map || value is List) {
-        // A json-typed flag's value is never a lossy conversion target for
-        // asBool(): it's simply "not the boolean type", so it's always
-        // true, regardless of whether the decoded json is empty.
-        return true;
-      }
-      return _isTruthy(value);
-    } catch (e) {
-      throw TypeConversionException('${value.runtimeType}', 'bool',
-          value: value);
-    }
+  /// Every other flag type returns `true`, because the flag exists and has a
+  /// value. Nothing is converted and nothing throws. Use [isEnabled] to ask
+  /// whether a boolean flag is on.
+  bool asBool() => value is bool ? value as bool : true;
+
+  /// The value of a string flag.
+  ///
+  /// Every other flag type returns `''`. Nothing is converted and nothing
+  /// throws.
+  String asString() => value is String ? value as String : '';
+
+  /// The value of a number flag.
+  ///
+  /// Every other flag type returns `0`. Nothing is converted, so the string
+  /// `"42"` and the boolean `true` both return `0`, and nothing throws.
+  num asNumber() => value is num ? value as num : 0;
+
+  /// The value of a number flag as an integer, or `0` for any other flag type
+  /// (see [asNumber]).
+  int asInt() {
+    final number = asNumber();
+    return number.isFinite ? number.toInt() : 0;
   }
 
-  /// Converts the flag value to a string
-  ///
-  /// Throws [TypeConversionException] if conversion fails
-  String asString() {
-    try {
-      if (value is String) {
-        return value as String;
-      }
-      if (value is bool) {
-        return (value as bool) ? 'true' : 'false';
-      }
-      if (value is num) {
-        return value.toString();
-      }
-      if (value == null) {
-        return '';
-      }
-      if (value is Map || value is List) {
-        // A json-typed flag's value has no lossy string form to fall back
-        // to (unlike toString() on a Dart Map/List, which would leak
-        // internal representation), so asString() returns the same safe
-        // zero value it uses for any other non-string type.
-        return '';
-      }
-      return value.toString();
-    } catch (e) {
-      throw TypeConversionException('${value.runtimeType}', 'String',
-          value: value);
-    }
-  }
-
-  /// Converts the flag value to a number (int or double)
-  ///
-  /// Throws [TypeConversionException] if conversion fails
-  num asNumber() {
-    try {
-      if (value is num) {
-        return value as num;
-      }
-      if (value is String) {
-        final str = value as String;
-        // Try parsing as int first, then as double
-        try {
-          return int.parse(str);
-        } catch (_) {
-          return double.parse(str);
-        }
-      }
-      if (value is bool) {
-        return (value as bool) ? 1 : 0;
-      }
-      if (value is Map || value is List) {
-        // A json-typed flag's value never converts to a number; fall back
-        // to the same safe zero value as any other non-number type instead
-        // of throwing.
-        return 0;
-      }
-      throw TypeConversionException('${value.runtimeType}', 'num',
-          value: value);
-    } catch (e) {
-      if (e is TypeConversionException) rethrow;
-      throw TypeConversionException('${value.runtimeType}', 'num',
-          value: value);
-    }
-  }
-
-  /// Converts the flag value to an integer
-  ///
-  /// Throws [TypeConversionException] if conversion fails
-  int asInt() => asNumber().toInt();
-
-  /// Converts the flag value to a double
-  ///
-  /// Throws [TypeConversionException] if conversion fails
+  /// The value of a number flag as a double, or `0.0` for any other flag type
+  /// (see [asNumber]).
   double asDouble() => asNumber().toDouble();
 
   /// Converts the flag value to a JSON object/map
@@ -172,16 +91,6 @@ class Flag {
       return List<T>.from(value as List);
     }
     return <T>[];
-  }
-
-  /// Helper to check if a value is truthy
-  static bool _isTruthy(dynamic value) {
-    if (value is bool) return value;
-    if (value is String) return value.isNotEmpty;
-    if (value is num) return value != 0;
-    if (value is List) return value.isNotEmpty;
-    if (value is Map) return value.isNotEmpty;
-    return value != null;
   }
 
   @override
