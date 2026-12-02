@@ -216,7 +216,7 @@ final value = flag.getValue();
 
 A flag's `type` is one of `boolean`, `string`, `number`, or `json`. A `json` flag's decoded value is either map-shaped (a JSON object, read with `asJson()`) or list-shaped (a JSON array, read with `asList<T>()`).
 
-Each accessor returns the flag's value only when the flag has the matching type. For any other type it returns a fixed fallback. **Nothing is converted and no accessor throws.**
+Each accessor returns the flag's value only when the flag's `type` matches it. For any other type it returns a fixed fallback. **Nothing is converted and no accessor throws.**
 
 | Called on →<br>Flag type ↓ | `isEnabled` | `asBool` | `asString` | `asNumber` | `asJson` (map) | `asList` (list) |
 |---|---|---|---|---|---|---|
@@ -228,6 +228,7 @@ Each accessor returns the flag's value only when the flag has the matching type.
 
 * `asInt()` and `asDouble()` follow `asNumber()`: the number as an `int` or `double`, and `0` for every other type.
 * `asBool()` is `true` for every non-boolean flag, because the flag exists and has a value. Use `isEnabled()` to ask whether a flag is on: it is `true` only for a boolean flag set to `true`.
+* `asList<T>()` returns `[]` if any element isn't a `T`, for example `asList<String>()` on `["a", 1]`. Use `asList<dynamic>()` for a mixed array.
 * The string `"42"` is a string, not a number: `asNumber()` returns `0` for it, and `asString()` returns `""` for the number `42`. Read a flag with the accessor that matches its type.
 
 ## Caching Strategies

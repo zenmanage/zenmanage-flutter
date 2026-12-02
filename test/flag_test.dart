@@ -166,6 +166,58 @@ void main() {
       });
     });
 
+    // The declared type decides, not the runtime type of the value.
+    group('declared type', () {
+      Flag flag(dynamic value, String type) =>
+          Flag(key: 'test', value: value, type: type);
+
+      test('a non-boolean flag holding a bool is not read as a boolean', () {
+        for (final type in ['string', 'number', 'json']) {
+          expect(flag(true, type).isEnabled(), isFalse, reason: type);
+          expect(flag(false, type).asBool(), isTrue, reason: type);
+        }
+      });
+
+      test('a boolean flag holding another value is off', () {
+        for (final value in ['true', 1, null]) {
+          expect(flag(value, 'boolean').isEnabled(), isFalse, reason: '$value');
+          expect(flag(value, 'boolean').asBool(), isFalse, reason: '$value');
+        }
+      });
+
+      test('a value is only returned by the accessor for the flag type', () {
+        expect(flag('hello', 'number').asString(), '');
+        expect(flag(42, 'string').asNumber(), 0);
+        expect(flag(42, 'string').asInt(), 0);
+        expect(flag({'a': 1}, 'string').asJson(), isEmpty);
+        expect(flag([1], 'string').asList<int>(), isEmpty);
+      });
+    });
+
+    group('malformed json values', () {
+      test('asList returns [] instead of throwing for a mixed-type array', () {
+        final mixed = Flag(key: 'test', value: <dynamic>['a', 1], type: 'json');
+
+        expect(mixed.asList<String>(), isEmpty);
+        expect(mixed.asList<int>(), isEmpty);
+        expect(mixed.asList<dynamic>(), ['a', 1]);
+      });
+
+      test('asList keeps null elements only for a nullable element type', () {
+        final nulls = Flag(key: 'test', value: <dynamic>['a', null], type: 'json');
+
+        expect(nulls.asList<String>(), isEmpty);
+        expect(nulls.asList<String?>(), ['a', null]);
+      });
+
+      test('asJson returns {} instead of throwing for a non-string key', () {
+        final badKeys =
+            Flag(key: 'test', value: <dynamic, dynamic>{1: 'a'}, type: 'json');
+
+        expect(badKeys.asJson(), isEmpty);
+      });
+    });
+
     group('asJson', () {
       test('returns map value directly', () {
         final map = {'key': 'value'};

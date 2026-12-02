@@ -24,7 +24,7 @@ class Flag {
   /// Every other flag type returns `false`, whatever its value: a string or
   /// number flag is never "enabled". Use [asBool] if you need to know whether
   /// a non-boolean flag holds a value.
-  bool isEnabled() => value is bool && value as bool;
+  bool isEnabled() => type == 'boolean' && value == true;
 
   /// Gets the raw flag value
   dynamic getValue() => value;
@@ -33,20 +33,23 @@ class Flag {
   ///
   /// Every other flag type returns `true`, because the flag exists and has a
   /// value. Nothing is converted and nothing throws. Use [isEnabled] to ask
-  /// whether a boolean flag is on.
-  bool asBool() => value is bool ? value as bool : true;
+  /// whether a boolean flag is on. A boolean flag whose value isn't a `bool`
+  /// returns `false`.
+  bool asBool() => type != 'boolean' || value == true;
 
   /// The value of a string flag.
   ///
-  /// Every other flag type returns `''`. Nothing is converted and nothing
-  /// throws.
-  String asString() => value is String ? value as String : '';
+  /// Every other flag type returns `''`, as does a string flag whose value
+  /// isn't a `String`. Nothing is converted and nothing throws.
+  String asString() =>
+      type == 'string' && value is String ? value as String : '';
 
   /// The value of a number flag.
   ///
-  /// Every other flag type returns `0`. Nothing is converted, so the string
-  /// `"42"` and the boolean `true` both return `0`, and nothing throws.
-  num asNumber() => value is num ? value as num : 0;
+  /// Every other flag type returns `0`, as does a number flag whose value
+  /// isn't a number. Nothing is converted, so the string `"42"` and the
+  /// boolean `true` both return `0`, and nothing throws.
+  num asNumber() => type == 'number' && value is num ? value as num : 0;
 
   /// The value of a number flag as an integer, or `0` for any other flag type
   /// (see [asNumber]).
@@ -59,36 +62,41 @@ class Flag {
   /// (see [asNumber]).
   double asDouble() => asNumber().toDouble();
 
-  /// Converts the flag value to a JSON object/map
+  /// The value of a json flag whose decoded value is a JSON object.
   ///
-  /// Returns an empty map `{}` for a non-json flag, or for a json flag
-  /// whose decoded value is list-shaped rather than map-shaped — the same
-  /// safe zero-value fallback the other typed accessors use, never a
-  /// lossy conversion or a thrown exception. Use [asList] for list-shaped
-  /// json values.
+  /// Returns an empty map `{}` for a non-json flag, for a json flag whose
+  /// value is list-shaped (use [asList] for those), and for a map with a key
+  /// that isn't a `String`. Nothing is converted and nothing throws.
   Map<String, dynamic> asJson() {
-    if (value is Map<String, dynamic>) {
-      return value as Map<String, dynamic>;
+    final current = value;
+    if (type != 'json' || current is! Map) {
+      return <String, dynamic>{};
     }
-    if (value is Map) {
-      return Map<String, dynamic>.from(value as Map);
+    if (current is Map<String, dynamic>) {
+      return current;
+    }
+    if (current.keys.every((key) => key is String)) {
+      return Map<String, dynamic>.from(current);
     }
     return <String, dynamic>{};
   }
 
-  /// Converts the flag value to a list
+  /// The value of a json flag whose decoded value is a JSON array.
   ///
-  /// Returns an empty list `[]` for a non-json flag, or for a json flag
-  /// whose decoded value is map-shaped rather than list-shaped — the same
-  /// safe zero-value fallback the other typed accessors use, never a
-  /// lossy conversion or a thrown exception. Use [asJson] for map-shaped
-  /// json values.
+  /// Returns an empty list `[]` for a non-json flag, for a json flag whose
+  /// value is map-shaped (use [asJson] for those), and for a list with any
+  /// element that isn't a [T], such as `asList<String>()` on `["a", 1]`.
+  /// Elements are never converted or dropped one by one, and nothing throws.
   List<T> asList<T>() {
-    if (value is List<T>) {
-      return value as List<T>;
+    final current = value;
+    if (type != 'json' || current is! List) {
+      return <T>[];
     }
-    if (value is List) {
-      return List<T>.from(value as List);
+    if (current is List<T>) {
+      return current;
+    }
+    if (current.every((element) => element is T)) {
+      return List<T>.from(current);
     }
     return <T>[];
   }
