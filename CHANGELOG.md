@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `asList<T>()` no longer throws when an element of the array isn't a `T`. It returns `[]`. `asJson()` likewise returns `{}` instead of throwing for a map with a key that isn't a `String`.
 - When `single()` uses your `defaultValue` because it can't read a flag's value, the returned flag now has the default's type.
+- `notequal` and `notin` rules on the `context` selector no longer match a context the rule lists. They matched whenever any one target differed from the context, so a rule with two or more targets matched everyone of those types. They also now match when no target applies to the context's type: a rule targeting the user `alice` with `notin` matches an organization context.
+- With several contexts, `context` rules now check all of them, the same as `segment` rules: `equal` and `in` match when any identified context is listed, and `notequal` and `notin` only when none is. Before, only one context was compared. A target without a type now applies to every context, and a context with an empty identifier no longer hides an identified one beside it.
+- A missing attribute now matches a negated comparer however it is capitalized (for example `notIn`), the same as an attribute that is present.
 
 ## 1.0.2
 
