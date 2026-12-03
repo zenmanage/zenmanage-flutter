@@ -114,8 +114,8 @@ Future<void> main() async {
 
     print('');
 
-    // Example 7: Safe type conversions
-    print('7. Safe Type Conversions\n');
+    // Example 7: Typed accessors never convert or throw
+    print('7. Typed Accessors Never Convert\n');
 
     final mixedFlag = Flag(
       key: 'mixed-value',
@@ -123,19 +123,12 @@ Future<void> main() async {
       type: 'string',
     );
 
-    try {
-      final asNumber = mixedFlag.asNumber();
-      print('   String "42" as number: $asNumber');
-    } catch (e) {
-      print('   Conversion failed: $e');
-    }
-
-    try {
-      final asBool = mixedFlag.asBool();
-      print('   String "42" as bool: $asBool\n');
-    } catch (e) {
-      print('   Conversion failed: $e\n');
-    }
+    // The flag is a string, so only asString() returns its value. The other
+    // accessors return a fixed fallback instead of converting it.
+    print('   String "42" as string: "${mixedFlag.asString()}"');
+    print('   String "42" as number: ${mixedFlag.asNumber()}');
+    print('   String "42" as bool: ${mixedFlag.asBool()}');
+    print('   String "42" isEnabled: ${mixedFlag.isEnabled()}\n');
   } catch (e) {
     print('   Unexpected error: $e');
   }

@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Breaking:** the typed accessors no longer convert a flag's value to another type, and none of them throws. Each one returns the flag's value only when the flag has the matching type, and a fixed fallback otherwise. Code that worked on 1.0.2 gets different values without an error:
+  - `asBool()` returns `true` for every non-boolean flag. Before, `0`, `""`, `"false"` and `"no"` returned `false`, and `"true"` returned `true` because of what the string said.
+  - `asString()` returns `""` for a boolean or number flag. Before, `true` returned `"true"` and `42` returned `"42"`.
+  - `asNumber()` returns `0` for a boolean or string flag. Before, `true` returned `1` and `"42"` returned `42`, and a string that was not a number threw `TypeConversionException`.
+  - `asInt()` and `asDouble()` follow `asNumber()`.
+  - `isEnabled()` returns `false` for every non-boolean flag. Before, a string or number flag was enabled when its value was non-empty or non-zero.
+  - The flag's `type` decides which accessor returns the value. This matters for a `Flag` you build yourself: `Flag(key: 'k', value: {'a': 1}, type: 'string').asJson()` now returns `{}`.
+
+  To migrate, read a flag with the accessor that matches its type: `isEnabled()` or `asBool()` for a boolean flag, `asString()` for a string flag and `asNumber()` for a number flag. To test whether a string or number flag is set, compare its value yourself, for example `flag.asString().isNotEmpty` or `flag.asNumber() != 0`. `TypeConversionException` is still exported but the SDK no longer throws it.
+
+### Fixed
+- `asList<T>()` no longer throws when an element of the array isn't a `T`. It returns `[]`. `asJson()` likewise returns `{}` instead of throwing for a map with a key that isn't a `String`.
+- When `single()` uses your `defaultValue` because it can't read a flag's value, the returned flag now has the default's type.
+
 ## 1.0.2
 
 Released on 2026-11-29.

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zenmanage/src/context/context.dart';
+import 'package:zenmanage/src/flag/flag.dart';
 import 'package:zenmanage/src/rule_engine.dart';
 
 void main() {
@@ -748,6 +749,21 @@ void main() {
         expect(flag, isNotNull);
         expect(flag!.value, equals('fallback-value'));
         expect(flag.value, isNot(isA<Map>()));
+      });
+
+      test('the default stands in with its own type, so the typed accessors '
+          'return it', () {
+        Flag lookUp(dynamic defaultValue) => engine.evaluateFlag(
+              flagKey: 'exotic-flag',
+              rulesJson: rulesJson,
+              defaultValue: defaultValue,
+            )!;
+
+        expect(lookUp(true).isEnabled(), isTrue);
+        expect(lookUp(false).asBool(), isFalse);
+        expect(lookUp('fallback-value').asString(), 'fallback-value');
+        expect(lookUp(7).asNumber(), 7);
+        expect(lookUp({'a': 1}).asJson(), {'a': 1});
       });
 
       test('looking up the unknown-typed flag with no default behaves like '

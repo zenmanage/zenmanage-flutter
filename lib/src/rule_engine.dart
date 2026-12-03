@@ -54,10 +54,14 @@ class RuleEngine {
         return null;
       }
 
+      // When the caller's default stands in for a value that couldn't be read,
+      // the flag takes the default's type, so the typed accessors return it.
       return Flag(
         key: flagKey,
         value: resolved,
-        type: _resolveFlagType(flagData, resolved),
+        type: value == null
+            ? _inferType(resolved)
+            : _resolveFlagType(flagData, resolved),
       );
     } catch (_) {
       return null;

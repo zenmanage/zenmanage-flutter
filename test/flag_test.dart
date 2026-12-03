@@ -4,230 +4,217 @@ import 'package:zenmanage/zenmanage.dart';
 
 void main() {
   group('Flag', () {
+    // The cross-SDK coercion table: an accessor returns the flag's value only
+    // when it matches the flag's type. Every other combination returns a fixed
+    // fallback and never throws.
+    Flag boolFlag(bool v) => Flag(key: 'test', value: v, type: 'boolean');
+    Flag stringFlag(String v) => Flag(key: 'test', value: v, type: 'string');
+    Flag numberFlag(num v) => Flag(key: 'test', value: v, type: 'number');
+    Flag jsonMap() => Flag(key: 'test', value: {'a': 1}, type: 'json');
+    Flag jsonList() => Flag(key: 'test', value: <int>[1], type: 'json');
+    Flag emptyJsonMap() => Flag(key: 'test', value: {}, type: 'json');
+    Flag emptyJsonList() => Flag(key: 'test', value: <int>[], type: 'json');
+
     group('isEnabled', () {
       test('returns true for boolean true', () {
-        final flag = Flag(key: 'test', value: true, type: 'boolean');
-        expect(flag.isEnabled(), isTrue);
+        expect(boolFlag(true).isEnabled(), isTrue);
       });
 
       test('returns false for boolean false', () {
-        final flag = Flag(key: 'test', value: false, type: 'boolean');
-        expect(flag.isEnabled(), isFalse);
+        expect(boolFlag(false).isEnabled(), isFalse);
       });
 
-      test('returns true for non-empty string', () {
-        final flag = Flag(key: 'test', value: 'enabled', type: 'string');
-        expect(flag.isEnabled(), isTrue);
+      test('returns false for every string flag, even a truthy one', () {
+        for (final v in ['enabled', 'true', 'yes', '1', '']) {
+          expect(stringFlag(v).isEnabled(), isFalse, reason: '"$v"');
+        }
       });
 
-      test('returns false for empty string', () {
-        final flag = Flag(key: 'test', value: '', type: 'string');
-        expect(flag.isEnabled(), isFalse);
+      test('returns false for every number flag, even a non-zero one', () {
+        for (final v in [42, 1, -1, 0, 3.5]) {
+          expect(numberFlag(v).isEnabled(), isFalse, reason: '$v');
+        }
       });
 
-      test('returns true for non-zero number', () {
-        final flag = Flag(key: 'test', value: 42, type: 'number');
-        expect(flag.isEnabled(), isTrue);
-      });
-
-      test('returns false for zero', () {
-        final flag = Flag(key: 'test', value: 0, type: 'number');
-        expect(flag.isEnabled(), isFalse);
+      test('returns false for every json flag, even a non-empty one', () {
+        expect(jsonMap().isEnabled(), isFalse);
+        expect(jsonList().isEnabled(), isFalse);
+        expect(emptyJsonMap().isEnabled(), isFalse);
+        expect(emptyJsonList().isEnabled(), isFalse);
       });
 
       test('returns false for null', () {
-        final flag = Flag(key: 'test', value: null, type: 'null');
-        expect(flag.isEnabled(), isFalse);
+        expect(
+            Flag(key: 'test', value: null, type: 'null').isEnabled(), isFalse);
       });
     });
 
     group('asBool', () {
-      test('converts boolean directly', () {
-        expect(
-          Flag(key: 'test', value: true, type: 'boolean').asBool(),
-          isTrue,
-        );
+      test('returns a boolean flag\'s value', () {
+        expect(boolFlag(true).asBool(), isTrue);
+        expect(boolFlag(false).asBool(), isFalse);
       });
 
-      test('converts string "true" to true', () {
-        expect(
-          Flag(key: 'test', value: 'true', type: 'string').asBool(),
-          isTrue,
-        );
+      test('returns true for every string flag, including falsy-looking ones',
+          () {
+        for (final v in ['hello', 'true', 'false', '0', '1', 'no', '']) {
+          expect(stringFlag(v).asBool(), isTrue, reason: '"$v"');
+        }
       });
 
-      test('converts string "1" to true', () {
-        expect(
-          Flag(key: 'test', value: '1', type: 'string').asBool(),
-          isTrue,
-        );
+      test('returns true for every number flag, including zero', () {
+        for (final v in [0, 0.0, 1, 42, -3, 3.5]) {
+          expect(numberFlag(v).asBool(), isTrue, reason: '$v');
+        }
       });
 
-      test('converts int 1 to true', () {
-        expect(
-          Flag(key: 'test', value: 1, type: 'number').asBool(),
-          isTrue,
-        );
-      });
-
-      test('converts int 0 to false', () {
-        expect(
-          Flag(key: 'test', value: 0, type: 'number').asBool(),
-          isFalse,
-        );
-      });
-
-      test('converts double 0.0 to false', () {
-        expect(
-          Flag(key: 'test', value: 0.0, type: 'number').asBool(),
-          isFalse,
-        );
-      });
-
-      test('converts non-empty list to true', () {
-        expect(
-          Flag(key: 'test', value: [1, 2, 3], type: 'json').asBool(),
-          isTrue,
-        );
-      });
-
-      test('converts an empty list to true (json flags are always true, '
-          'never a lossy truthiness check on the decoded value)', () {
-        expect(
-          Flag(key: 'test', value: <int>[], type: 'json').asBool(),
-          isTrue,
-        );
-      });
-
-      test('converts an empty map to true', () {
-        expect(
-          Flag(key: 'test', value: <String, dynamic>{}, type: 'json')
-              .asBool(),
-          isTrue,
-        );
+      test('returns true for every json flag, including empty ones', () {
+        expect(jsonMap().asBool(), isTrue);
+        expect(jsonList().asBool(), isTrue);
+        expect(emptyJsonMap().asBool(), isTrue);
+        expect(emptyJsonList().asBool(), isTrue);
       });
     });
 
     group('asString', () {
-      test('returns string value directly', () {
-        expect(
-          Flag(key: 'test', value: 'hello', type: 'string').asString(),
-          equals('hello'),
-        );
+      test('returns a string flag\'s value', () {
+        expect(stringFlag('hello').asString(), 'hello');
+        expect(stringFlag('').asString(), '');
       });
 
-      test('converts boolean to string', () {
-        expect(
-          Flag(key: 'test', value: true, type: 'boolean').asString(),
-          equals('true'),
-        );
+      test('returns "" for boolean flags', () {
+        expect(boolFlag(true).asString(), '');
+        expect(boolFlag(false).asString(), '');
       });
 
-      test('converts number to string', () {
-        expect(
-          Flag(key: 'test', value: 42, type: 'number').asString(),
-          equals('42'),
-        );
+      test('returns "" for number flags', () {
+        expect(numberFlag(42).asString(), '');
+        expect(numberFlag(3.5).asString(), '');
+        expect(numberFlag(0).asString(), '');
       });
 
-      test('converts null to empty string', () {
-        expect(
-          Flag(key: 'test', value: null, type: 'null').asString(),
-          equals(''),
-        );
+      test('returns "" for json flags', () {
+        expect(jsonMap().asString(), '');
+        expect(jsonList().asString(), '');
       });
 
-      test('returns empty string for a json map value (never a raw '
-          'toString() dump of the map)', () {
-        expect(
-          Flag(key: 'test', value: {'key': 'value'}, type: 'json')
-              .asString(),
-          equals(''),
-        );
-      });
-
-      test('returns empty string for a json list value', () {
-        expect(
-          Flag(key: 'test', value: [1, 2, 3], type: 'json').asString(),
-          equals(''),
-        );
+      test('returns "" for null', () {
+        expect(Flag(key: 'test', value: null, type: 'null').asString(), '');
       });
     });
 
     group('asNumber', () {
-      test('returns number value directly', () {
-        expect(
-          Flag(key: 'test', value: 42, type: 'number').asNumber(),
-          equals(42),
-        );
+      test('returns a number flag\'s value', () {
+        expect(numberFlag(42).asNumber(), 42);
+        expect(numberFlag(3.5).asNumber(), 3.5);
+        expect(numberFlag(-7).asNumber(), -7);
+        expect(numberFlag(0).asNumber(), 0);
       });
 
-      test('converts double directly', () {
-        expect(
-          Flag(key: 'test', value: 3.14, type: 'number').asNumber(),
-          equals(3.14),
-        );
+      test('returns 0 for boolean flags', () {
+        expect(boolFlag(true).asNumber(), 0);
+        expect(boolFlag(false).asNumber(), 0);
       });
 
-      test('parses string as int', () {
-        expect(
-          Flag(key: 'test', value: '42', type: 'string').asNumber(),
-          equals(42),
-        );
+      test(
+          'returns 0 for string flags, including numeric ones, and never '
+          'throws', () {
+        for (final v in ['42', '3.5', 'hello', '']) {
+          expect(stringFlag(v).asNumber(), 0, reason: '"$v"');
+        }
       });
 
-      test('parses string as double', () {
-        expect(
-          Flag(key: 'test', value: '3.14', type: 'string').asNumber(),
-          equals(3.14),
-        );
+      test('returns 0 for json flags', () {
+        expect(jsonMap().asNumber(), 0);
+        expect(jsonList().asNumber(), 0);
       });
 
-      test('converts boolean to number', () {
-        expect(
-          Flag(key: 'test', value: true, type: 'boolean').asNumber(),
-          equals(1),
-        );
-      });
-
-      test('throws on invalid string', () {
-        expect(
-          () =>
-              Flag(key: 'test', value: 'invalid', type: 'string').asNumber(),
-          throwsA(isA<TypeConversionException>()),
-        );
-      });
-
-      test('returns 0 for a json list value (safe zero value, not a throw)',
-          () {
-        expect(
-          Flag(key: 'test', value: <int>[1, 2], type: 'json').asNumber(),
-          equals(0),
-        );
-      });
-
-      test('returns 0 for a json map value', () {
-        expect(
-          Flag(key: 'test', value: {'key': 'value'}, type: 'json')
-              .asNumber(),
-          equals(0),
-        );
+      test('returns 0 for null', () {
+        expect(Flag(key: 'test', value: null, type: 'null').asNumber(), 0);
       });
     });
 
     group('asInt and asDouble', () {
-      test('asInt converts to integer', () {
-        expect(
-          Flag(key: 'test', value: 3.7, type: 'number').asInt(),
-          equals(3),
-        );
+      test('asInt truncates a number flag', () {
+        expect(numberFlag(3.7).asInt(), equals(3));
+        expect(numberFlag(42).asInt(), equals(42));
       });
 
-      test('asDouble converts to double', () {
-        expect(
-          Flag(key: 'test', value: 42, type: 'number').asDouble(),
-          equals(42.0),
-        );
+      test('asDouble returns a number flag as a double', () {
+        final result = numberFlag(42).asDouble();
+        expect(result, equals(42.0));
+        expect(result, isA<double>());
+      });
+
+      test('asInt and asDouble return 0 for every other flag type', () {
+        for (final flag in [
+          boolFlag(true),
+          stringFlag('42'),
+          stringFlag('hello'),
+          jsonMap(),
+          jsonList(),
+        ]) {
+          expect(flag.asInt(), 0, reason: flag.toString());
+          expect(flag.asDouble(), 0.0, reason: flag.toString());
+        }
+      });
+
+      test('asInt returns 0 instead of throwing for NaN and infinity', () {
+        expect(numberFlag(double.nan).asInt(), 0);
+        expect(numberFlag(double.infinity).asInt(), 0);
+        expect(numberFlag(double.negativeInfinity).asInt(), 0);
+      });
+    });
+
+    // The declared type decides, not the runtime type of the value.
+    group('declared type', () {
+      Flag flag(dynamic value, String type) =>
+          Flag(key: 'test', value: value, type: type);
+
+      test('a non-boolean flag holding a bool is not read as a boolean', () {
+        for (final type in ['string', 'number', 'json']) {
+          expect(flag(true, type).isEnabled(), isFalse, reason: type);
+          expect(flag(false, type).asBool(), isTrue, reason: type);
+        }
+      });
+
+      test('a boolean flag holding another value is off', () {
+        for (final value in ['true', 1, null]) {
+          expect(flag(value, 'boolean').isEnabled(), isFalse, reason: '$value');
+          expect(flag(value, 'boolean').asBool(), isFalse, reason: '$value');
+        }
+      });
+
+      test('a value is only returned by the accessor for the flag type', () {
+        expect(flag('hello', 'number').asString(), '');
+        expect(flag(42, 'string').asNumber(), 0);
+        expect(flag(42, 'string').asInt(), 0);
+        expect(flag({'a': 1}, 'string').asJson(), isEmpty);
+        expect(flag([1], 'string').asList<int>(), isEmpty);
+      });
+    });
+
+    group('malformed json values', () {
+      test('asList returns [] instead of throwing for a mixed-type array', () {
+        final mixed = Flag(key: 'test', value: <dynamic>['a', 1], type: 'json');
+
+        expect(mixed.asList<String>(), isEmpty);
+        expect(mixed.asList<int>(), isEmpty);
+        expect(mixed.asList<dynamic>(), ['a', 1]);
+      });
+
+      test('asList keeps null elements only for a nullable element type', () {
+        final nulls = Flag(key: 'test', value: <dynamic>['a', null], type: 'json');
+
+        expect(nulls.asList<String>(), isEmpty);
+        expect(nulls.asList<String?>(), ['a', null]);
+      });
+
+      test('asJson returns {} instead of throwing for a non-string key', () {
+        final badKeys =
+            Flag(key: 'test', value: <dynamic, dynamic>{1: 'a'}, type: 'json');
+
+        expect(badKeys.asJson(), isEmpty);
       });
     });
 
@@ -244,15 +231,15 @@ void main() {
         expect(flag.asJson(), isA<Map<String, dynamic>>());
       });
 
-      test('returns {} for a non-map value (safe zero value, not a throw)',
-          () {
+      test('returns {} for a non-map value (safe zero value, not a throw)', () {
         expect(
           Flag(key: 'test', value: 'not a map', type: 'string').asJson(),
           equals(<String, dynamic>{}),
         );
       });
 
-      test('returns {} for a list-shaped json value (use asList for that '
+      test(
+          'returns {} for a list-shaped json value (use asList for that '
           'shape instead)', () {
         expect(
           Flag(key: 'test', value: [1, 2, 3], type: 'json').asJson(),
@@ -284,7 +271,8 @@ void main() {
         );
       });
 
-      test('returns [] for a map-shaped json value (use asJson for that '
+      test(
+          'returns [] for a map-shaped json value (use asJson for that '
           'shape instead)', () {
         expect(
           Flag(key: 'test', value: {'key': 'value'}, type: 'json')
