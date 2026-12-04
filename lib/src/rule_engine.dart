@@ -271,10 +271,11 @@ class RuleEngine {
 
     // Checked first: an empty segment has no values, and still has everyone outside it.
     if (selector == 'segment') {
-      final matchesMembers = _segmentMembershipComparer(comparer);
-      if (matchesMembers != null) {
+      final matchesListed = _membershipComparer(comparer);
+      if (matchesListed != null) {
         // A missing or unreadable member list isn't an empty segment: nothing matches it.
-        return _isMemberList(condition, values) && _segmentMatches(values, contexts, matchesMembers);
+        return _isMemberList(condition, values) &&
+            _membershipMatches(values, contexts, matchesListed, (identifier, member) => identifier == member);
       }
     }
 
@@ -282,17 +283,36 @@ class RuleEngine {
       return false;
     }
 
+    if (selector == 'context') {
+      final matchesListed = _membershipComparer(comparer);
+      if (matchesListed != null) {
+        // `in` and `notin` read each target as a comma-separated list.
+        final operator = comparer.toLowerCase().endsWith('in') ? 'in' : 'equal';
+        return _membershipMatches(
+          values,
+          contexts,
+          matchesListed,
+          (identifier, target) => _evaluateOperator(operator, identifier, target),
+        );
+      }
+    }
+
     if (selector == 'context' || selector == 'segment') {
       final context = _resolveContextForType(contexts, values.map((v) => v.type).whereType<String>().toSet());
       if (context == null || context.identifier.isEmpty) {
         return false;
       }
-      return values.any((v) {
-        if (v.type != null && v.type != context.type) {
-          return false;
-        }
-        return _evaluateOperator(comparer, context.identifier, v.identifier);
-      });
+      final applicable = values.where((v) => v.type == null || v.type == context.type);
+      if (applicable.isEmpty) {
+        return false;
+      }
+      // A negated comparer is the opposite of its positive form over all the targets,
+      // so one target that differs can't match a context another target lists.
+      final positive = _toPositiveComparer(comparer);
+      final anyMatches = applicable.any(
+        (v) => _evaluateOperator(positive ?? comparer, context.identifier, v.identifier),
+      );
+      return positive == null ? anyMatches : !anyMatches;
     }
 
     if (selector == 'attribute') {
@@ -309,7 +329,7 @@ class RuleEngine {
       if (actual == null) {
         if (comparer == 'isnull') return true;
         if (comparer == 'notnull') return false;
-        return comparer.startsWith('not');
+        return _toPositiveComparer(comparer) != null;
       }
 
       final actualValues = _toValueList(actual);
@@ -352,7 +372,7 @@ class RuleEngine {
     if (actual == null) {
       if (comparer == 'isnull') return true;
       if (comparer == 'notnull') return false;
-      return comparer.startsWith('not');
+      return _toPositiveComparer(comparer) != null;
     }
 
     final actualValues = _toValueList(actual);
@@ -379,9 +399,9 @@ class RuleEngine {
     return false;
   }
 
-  /// Whether a segment comparer matches the segment's members (`true`) or everyone else
-  /// (`false`). Null for a comparer that doesn't test membership.
-  bool? _segmentMembershipComparer(String comparer) {
+  /// Whether a context or segment comparer matches the listed contexts (`true`) or
+  /// everyone else (`false`). Null for a comparer that doesn't test membership.
+  bool? _membershipComparer(String comparer) {
     switch (comparer.toLowerCase().replaceAll(RegExp('[-_]'), '')) {
       case 'equal':
       case 'equals':
@@ -405,23 +425,29 @@ class RuleEngine {
     return raw != null && members.length == 1;
   }
 
-  /// A segment's values are its member list, so every one of them counts. With several
-  /// contexts, `equal` and `in` match when any of them is a member, and `notequal` and
+  /// Tests whether a `context` or `segment` rule lists any of the contexts. A target
+  /// applies to a context of its type, or to every context when it has none. With several
+  /// contexts, `equal` and `in` match when any of them is listed, and `notequal` and
   /// `notin` only when none is. Contexts without an identifier don't count, and without an
   /// identified context nothing matches, negated or not.
-  bool _segmentMatches(List<_ConditionValue> members, List<Context> contexts, bool matchesMembers) {
+  bool _membershipMatches(
+    List<_ConditionValue> targets,
+    List<Context> contexts,
+    bool matchesListed,
+    bool Function(String identifier, String target) isSame,
+  ) {
     final identified = contexts.where((context) => context.identifier.isNotEmpty);
     if (identified.isEmpty) {
       return false;
     }
 
-    final isMember = identified.any(
-      (context) => members.any(
-        (m) => (m.type == null || m.type == context.type) && m.identifier == context.identifier,
+    final isListed = identified.any(
+      (context) => targets.any(
+        (t) => (t.type == null || t.type == context.type) && isSame(context.identifier, t.identifier),
       ),
     );
 
-    return isMember == matchesMembers;
+    return isListed == matchesListed;
   }
 
   List<_ConditionValue> _extractConditionValues(Map<String, dynamic> condition) {
