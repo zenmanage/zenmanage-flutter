@@ -354,6 +354,27 @@ void main() {
       }
     });
 
+    test('negate other comparers over every applicable target', () {
+      final targets = [user('alice'), user('bob')];
+
+      for (final comparer in ['contains', 'startswith', 'endswith', 'regex']) {
+        for (final (id, listed) in [('alice', true), ('bob', true), ('carol', false)]) {
+          final contexts = [Context.user(id: id)];
+
+          expect(
+            matchesContextRule(comparer, targets, contexts),
+            listed,
+            reason: '$comparer $id',
+          );
+          expect(
+            matchesContextRule('not$comparer', targets, contexts),
+            !listed,
+            reason: 'not$comparer $id',
+          );
+        }
+      }
+    });
+
     test('split the targets of in and notin at commas', () {
       final targets = [user('alice, bob')];
       final bob = [Context.user(id: 'bob')];

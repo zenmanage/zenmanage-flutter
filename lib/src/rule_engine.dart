@@ -302,12 +302,17 @@ class RuleEngine {
       if (context == null || context.identifier.isEmpty) {
         return false;
       }
-      return values.any((v) {
-        if (v.type != null && v.type != context.type) {
-          return false;
-        }
-        return _evaluateOperator(comparer, context.identifier, v.identifier);
-      });
+      final applicable = values.where((v) => v.type == null || v.type == context.type);
+      if (applicable.isEmpty) {
+        return false;
+      }
+      // A negated comparer is the opposite of its positive form over all the targets,
+      // so one target that differs can't match a context another target lists.
+      final positive = _toPositiveComparer(comparer);
+      final anyMatches = applicable.any(
+        (v) => _evaluateOperator(positive ?? comparer, context.identifier, v.identifier),
+      );
+      return positive == null ? anyMatches : !anyMatches;
     }
 
     if (selector == 'attribute') {
