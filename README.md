@@ -26,7 +26,7 @@ Add this to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  zenmanage: ^1.0.0
+  zenmanage: ^2.0.0
 ```
 
 Then run:
@@ -351,8 +351,6 @@ try {
   print('API error (HTTP ${e.statusCode}): ${e.message}');
 } on FlagNotFoundException catch (e) {
   print('Flag not found: ${e.message}');
-} on TypeConversionException catch (e) {
-  print('Type conversion error: ${e.message}');
 } on ZenmanageException catch (e) {
   print('General Zenmanage error: ${e.message}');
 }
