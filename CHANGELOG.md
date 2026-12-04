@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   To migrate, read a flag with the accessor that matches its type: `isEnabled()` or `asBool()` for a boolean flag, `asString()` for a string flag and `asNumber()` for a number flag. To test whether a string or number flag is set, compare its value yourself, for example `flag.asString().isNotEmpty` or `flag.asNumber() != 0`. `TypeConversionException` is still exported but the SDK no longer throws it.
 
 ### Fixed
+- Percentage rollouts now bucket identifiers with non-ASCII characters the same way the Zenmanage API and the other SDKs do. The SDK hashed only the low byte of each UTF-16 code unit; it now hashes the UTF-8 bytes.
+
+  **Check this before upgrading if your context identifiers can contain non-ASCII characters** (accented letters, non-Latin scripts, emoji). Many of those users get a different bucket, so some move into a rollout that is already running and others move out of it. A context keeps its bucket when both its identifier and the rollout salt are made only of ASCII characters. The salts the Zenmanage API generates are. While your users are on mixed versions of your app, an affected user can get a different result from each one.
 - `asList<T>()` no longer throws when an element of the array isn't a `T`. It returns `[]`. `asJson()` likewise returns `{}` instead of throwing for a map with a key that isn't a `String`.
 - When `single()` uses your `defaultValue` because it can't read a flag's value, the returned flag now has the default's type.
 - `notequal` and `notin` rules on the `context` selector no longer match a context the rule lists. They matched whenever any one target differed from the context, so a rule with two or more targets matched everyone of those types. They also now match when no target applies to the context's type: a rule targeting the user `alice` with `notin` matches an organization context.

@@ -659,10 +659,10 @@ class RuleEngine {
       return false;
     }
 
+    // The API and the other SDKs hash the UTF-8 bytes, so this must too.
     var crc = 0xffffffff;
-    final input = '$salt:$contextIdentifier'.codeUnits;
-    for (final byte in input) {
-      crc = (crc >> 8) ^ _crc32Table[(crc ^ (byte & 0xff)) & 0xff];
+    for (final byte in utf8.encode('$salt:$contextIdentifier')) {
+      crc = (crc >> 8) ^ _crc32Table[(crc ^ byte) & 0xff];
     }
 
     final unsigned = (crc ^ 0xffffffff) & 0xffffffff;
