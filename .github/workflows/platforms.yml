@@ -58,10 +58,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # This job alone runs a pinned beta. On stable 3.50.x, `flutter test`
+      # launches the app before the simulator's log stream is ready, can miss
+      # the Dart VM Service URL, and then waits until the job times out
+      # (https://github.com/flutter/flutter/issues/181771). The fix is in
+      # 3.51. Return to `channel: stable` once stable is 3.51 or later.
       - name: Setup Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
-          channel: stable
+          channel: beta
+          flutter-version: 3.51.0-0.3.pre
 
       - name: Boot an iPhone simulator
         id: simulator
