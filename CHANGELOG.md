@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## 2.0.0
+
+Released on 2026-12-04.
 
 ### Changed
 - **Breaking:** the typed accessors no longer convert a flag's value to another type, and none of them throws. Each one returns the flag's value only when the flag has the matching type, and a fixed fallback otherwise. Code that worked on 1.0.2 gets different values without an error:
