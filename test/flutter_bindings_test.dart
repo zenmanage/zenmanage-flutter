@@ -2,6 +2,8 @@
 // the older Flutter versions this package still supports.
 // ignore_for_file: deprecated_member_use
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zenmanage/zenmanage.dart';
@@ -62,6 +64,19 @@ class _FakeZenmanage extends Zenmanage {
   @override
   Future<void> initialize({List<Context>? contexts}) =>
       _flagManager.prefetch(contexts: contexts);
+}
+
+/// A [Zenmanage] whose startup load finishes when the test says so.
+class _SlowZenmanage extends Zenmanage {
+  _SlowZenmanage()
+      : super(
+          ConfigBuilder.create().withEnvironmentToken('mob_test_token').build(),
+        );
+
+  final Completer<void> done = Completer<void>();
+
+  @override
+  Future<void> initialize({List<Context>? contexts}) => done.future;
 }
 
 const _rulesWithDashboard =
@@ -377,6 +392,29 @@ void main() {
       expect(errors, hasLength(1));
       expect(find.text('error screen'), findsOneWidget);
       expect(find.text('ready'), findsNothing);
+    });
+
+    testWidgets('onError is still called when the load fails after the '
+        'initializer left the tree', (tester) async {
+      final zenmanage = _SlowZenmanage();
+      final errors = <Object>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ZenmanageInitializer(
+            zenmanage: zenmanage,
+            onError: (error, _) => errors.add(error),
+            child: const Text('ready'),
+          ),
+        ),
+      );
+      await tester.pumpWidget(const MaterialApp(home: Text('other screen')));
+
+      zenmanage.done.completeError(ApiException('late failure'));
+      await tester.pumpAndSettle();
+
+      expect(errors, hasLength(1));
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('onError is not called when initialization succeeds',

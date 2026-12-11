@@ -92,10 +92,14 @@ class _ZenmanageInitializerState extends State<ZenmanageInitializer> {
     _initializationFuture = widget.zenmanage.initialize(
       contexts: widget.contexts,
     );
+    // The load can fail after this widget has left the tree. The failure is
+    // still worth reporting then, but `widget` must not be read once the state
+    // is disposed, so keep the callback from now to fall back on.
+    final startedWith = widget.onError;
     _initializationFuture.then<void>(
       (_) {},
       onError: (Object error, StackTrace stackTrace) {
-        widget.onError?.call(error, stackTrace);
+        (mounted ? widget.onError : startedWith)?.call(error, stackTrace);
       },
     );
   }
