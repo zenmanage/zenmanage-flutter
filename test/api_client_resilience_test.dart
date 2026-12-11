@@ -101,6 +101,8 @@ void main() {
       'JSON null': 'null',
       'an error object': '{"error": "unavailable"}',
       'flags that are not a list or map': '{"flags": 3}',
+      'a list with an entry that is not a flag': '{"flags": [null]}',
+      'a map with a value that is not a flag': '{"flags": {"a": null}}',
     };
 
     for (final entry in badBodies.entries) {
@@ -130,7 +132,8 @@ void main() {
       });
     }
 
-    test('retries a bad body and succeeds when a later attempt is valid', () async {
+    test('retries a bad body and succeeds when a later attempt is valid',
+        () async {
       var cdnRequests = 0;
       handler = (request) async {
         if (request.uri.path == '/v1/flag-json') {

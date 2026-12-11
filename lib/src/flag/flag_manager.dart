@@ -280,6 +280,11 @@ class FlagManager {
         return cachedRules;
       }
 
+      // Nothing usable is saved. Keep serving the rules already in memory,
+      // without marking them fresh, so the next call tries the fetch again.
+      final stale = _rules.cachedRules;
+      if (stale != null) return stale;
+
       // No cache available, re-throw the error
       rethrow;
     }

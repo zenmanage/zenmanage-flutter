@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- A rules file that can't be read no longer replaces the saved rules. When the CDN answers 200 with something that isn't a rules file (an HTML error page, an empty or cut-off body, an error object), the SDK used to save it over the good copy and treat it as fresh for the whole cache lifetime. Now it counts as a failed load: the fetch is retried, the saved copy stays, and the SDK falls back to it. A saved copy that isn't a rules file is no longer used as a fallback.
+- A rules file that can't be read no longer replaces the saved rules. When the CDN answers 200 with something that isn't a rules file (an HTML error page, an empty or cut-off body, an error object), the SDK used to save it over the good copy and treat it as fresh for the whole cache lifetime. Now it counts as a failed load: the fetch is retried, the saved copy stays, and the SDK falls back to it. A saved copy that isn't a rules file is no longer used as a fallback, and when no saved copy is usable, the rules already in memory keep being served until a load succeeds.
 
 ## 2.0.0
 
