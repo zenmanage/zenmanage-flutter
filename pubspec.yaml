@@ -1,6 +1,6 @@
 name: zenmanage
 description: Official Dart/Flutter SDK for Zenmanage feature flags with local evaluation. Control feature rollouts, A/B test, and manage configurations without deploying code.
-version: 2.0.0
+version: 2.1.0
 
 environment:
   sdk: '>=3.0.0 <4.0.0'

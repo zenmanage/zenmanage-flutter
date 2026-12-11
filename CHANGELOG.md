@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## 2.1.0
+
+Released on 2026-12-11.
 
 ### Added
 - `ZenmanageInitializer` has an `onError` callback. It is called once with the error when the rules can't be loaded at startup, and it doesn't change what is shown.
