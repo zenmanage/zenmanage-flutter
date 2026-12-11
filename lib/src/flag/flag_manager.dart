@@ -6,6 +6,7 @@ import 'dart:async';
 import 'flag.dart';
 import '../api_client.dart';
 import '../rule_engine.dart';
+import '../rules_body.dart';
 import '../cache/cache.dart';
 import '../context/context.dart';
 import '../exceptions/exceptions.dart';
@@ -258,6 +259,12 @@ class FlagManager {
       );
 
       final rulesJson = response['rules'] as String? ?? '';
+      // Check the body before it replaces anything: an unreadable file is a
+      // failed load, and the rules already in memory and saved stay.
+      if (!isRulesBody(rulesJson)) {
+        throw ApiException('Rules response is not a valid rules file');
+      }
+
       _rules.cachedRules = rulesJson;
       _rules.lastFetchTime = DateTime.now();
 
@@ -268,7 +275,7 @@ class FlagManager {
     } catch (e) {
       // Fall back to persistent cache
       final cachedRules = await _cache.getRules();
-      if (cachedRules != null && cachedRules.isNotEmpty) {
+      if (cachedRules != null && isRulesBody(cachedRules)) {
         _rules.cachedRules = cachedRules;
         return cachedRules;
       }

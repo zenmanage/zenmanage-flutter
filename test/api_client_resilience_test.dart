@@ -92,6 +92,83 @@ void main() {
         sdkVersion: sdkVersion,
       );
 
+  group('rules body validation', () {
+    final badBodies = <String, String>{
+      'an HTML error page': '<html><body>502 Bad Gateway</body></html>',
+      'an empty body': '',
+      'a truncated file': '{"flags": {"a": {"value": tr',
+      'a JSON array': '[]',
+      'JSON null': 'null',
+      'an error object': '{"error": "unavailable"}',
+      'flags that are not a list or map': '{"flags": 3}',
+    };
+
+    for (final entry in badBodies.entries) {
+      test('fails the load for ${entry.key}', () async {
+        handler = (request) async {
+          if (request.uri.path == '/v1/flag-json') {
+            await respondJson(request, 200, {
+              'data': {'cdn': endpoint, 'path': '/rules.json'},
+            });
+          } else {
+            request.response.statusCode = 200;
+            request.response.write(entry.value);
+            await request.response.close();
+          }
+        };
+
+        await expectLater(
+          clientWith().fetchRules(),
+          throwsA(
+            isA<ApiException>().having(
+              (e) => e.message,
+              'message',
+              contains('not a valid rules file'),
+            ),
+          ),
+        );
+      });
+    }
+
+    test('retries a bad body and succeeds when a later attempt is valid', () async {
+      var cdnRequests = 0;
+      handler = (request) async {
+        if (request.uri.path == '/v1/flag-json') {
+          await respondJson(request, 200, {
+            'data': {'cdn': endpoint, 'path': '/rules.json'},
+          });
+        } else if (++cdnRequests < 2) {
+          request.response.statusCode = 200;
+          request.response.write('<html>oops</html>');
+          await request.response.close();
+        } else {
+          await respondJson(request, 200, {'flags': <String, dynamic>{}});
+        }
+      };
+
+      final result = await clientWith().fetchRules();
+
+      expect(result['rules'], contains('flags'));
+      expect(cdnRequests, equals(2));
+    });
+
+    test('accepts flags as a list', () async {
+      handler = (request) async {
+        if (request.uri.path == '/v1/flag-json') {
+          await respondJson(request, 200, {
+            'data': {'cdn': endpoint, 'path': '/rules.json'},
+          });
+        } else {
+          await respondJson(request, 200, {'flags': <dynamic>[]});
+        }
+      };
+
+      final result = await clientWith().fetchRules();
+
+      expect(result['rules'], contains('flags'));
+    });
+  });
+
   group('retries', () {
     test('retries a failed fetch and succeeds on the third attempt', () async {
       handler = (request) async {
