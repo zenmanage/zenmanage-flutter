@@ -12,6 +12,18 @@ import 'package:zenmanage/src/flag/flag.dart';
 import 'package:zenmanage/src/flag/flag_manager.dart';
 import 'package:zenmanage/src/rule_engine.dart';
 
+/// An [ApiClient] that hands the manager a fixed body without checking it.
+class _BodyApiClient extends ApiClient {
+  _BodyApiClient(this.body)
+      : super(environmentToken: 'mob_test', enableUsageReporting: false);
+
+  final String body;
+
+  @override
+  Future<Map<String, dynamic>> fetchRules({List<Context>? contexts}) async =>
+      {'rules': body};
+}
+
 void main() {
   group('FlagManager', () {
     late HttpServer server;
@@ -19,10 +31,13 @@ void main() {
     late Map<String, dynamic> rulesPayload;
     late int metadataRequests;
     late bool failMetadata;
+    // When set, the CDN answers 200 with this text instead of `rulesPayload`.
+    String? rawRulesBody;
 
     setUp(() async {
       metadataRequests = 0;
       failMetadata = false;
+      rawRulesBody = null;
       rulesPayload = {
         'flags': {
           'new-dashboard': {'value': true, 'type': 'boolean'},
@@ -49,7 +64,7 @@ void main() {
 
         if (request.uri.path == '/rules.json') {
           request.response.headers.contentType = ContentType.json;
-          request.response.write(jsonEncode(rulesPayload));
+          request.response.write(rawRulesBody ?? jsonEncode(rulesPayload));
           await request.response.close();
           return;
         }
@@ -240,6 +255,149 @@ void main() {
       final flag = await manager.single('cached-flag', defaultValue: false);
 
       expect(flag.isEnabled(), isTrue);
+    });
+
+    group('when the CDN answers 200 with a body that is not a rules file', () {
+      final badBodies = <String, String>{
+        'an HTML error page': '<html><body>502 Bad Gateway</body></html>',
+        'an empty body': '',
+        'a truncated file': '{"flags": {"new-dashboard": {"value": tr',
+        'a JSON array': '[]',
+        'JSON null': 'null',
+        'an error object': '{"error": "unavailable"}',
+        'flags that are not a list or map': '{"flags": "none"}',
+        'a list with an entry that is not a flag': '{"flags": [null]}',
+        'a map with a value that is not a flag': '{"flags": {"a": null}}',
+      };
+
+      for (final entry in badBodies.entries) {
+        test('keeps the saved copy and the old rules for ${entry.key}',
+            () async {
+          final cache = InMemoryCache();
+          final manager = buildManager(cache: cache, cacheTtl: 0);
+          await manager.single('new-dashboard');
+          final good = await cache.getRules();
+          expect(good, isNotNull);
+
+          rawRulesBody = entry.value;
+          final flag = await manager.single('new-dashboard');
+
+          expect(flag.isEnabled(), isTrue);
+          expect(await cache.getRules(), equals(good));
+        });
+      }
+
+      test('does not count the body as fresh, so the next call fetches again',
+          () async {
+        final cache = InMemoryCache();
+        final manager = buildManager(cache: cache);
+        // Nothing saved yet: the bad body must not be remembered as the rules.
+        rawRulesBody = '<html>oops</html>';
+        final fallback =
+            await manager.single('new-dashboard', defaultValue: false);
+        expect(fallback.isEnabled(), isFalse);
+        expect(await cache.getRules(), isNull);
+        final requestsAfterBadLoad = metadataRequests;
+
+        rawRulesBody = null;
+        final recovered =
+            await manager.single('new-dashboard', defaultValue: false);
+
+        expect(metadataRequests, greaterThan(requestsAfterBadLoad));
+        expect(recovered.isEnabled(), isTrue);
+        expect(await cache.getRules(), isNotNull);
+      });
+
+      test('keeps serving the rules in memory when nothing is saved', () async {
+        final manager = buildManager(cache: NullCache(), cacheTtl: 0);
+        await manager.single('new-dashboard');
+
+        rawRulesBody = '<html>oops</html>';
+        final flag = await manager.single('new-dashboard');
+        final all = await manager.all();
+
+        expect(flag.isEnabled(), isTrue);
+        expect(all.map((f) => f.key), contains('new-dashboard'));
+      });
+
+      test('does not mark the rules in memory as fresh after a bad body',
+          () async {
+        final manager = buildManager(cache: NullCache(), cacheTtl: 0);
+        await manager.single('new-dashboard');
+        rawRulesBody = '<html>oops</html>';
+        await manager.single('new-dashboard');
+        final afterBadLoad = metadataRequests;
+
+        await manager.single('new-dashboard');
+
+        // The stale rules were served, but the next call still fetches.
+        expect(metadataRequests, greaterThan(afterBadLoad));
+      });
+
+      test('rejects a bad body returned by a custom ApiClient', () async {
+        final cache = InMemoryCache();
+        final good = jsonEncode({
+          'flags': {
+            'cached-flag': {'value': true, 'type': 'boolean'},
+          },
+        });
+        await cache.setRules(good);
+        final manager = FlagManager(
+          apiClient: _BodyApiClient('<html>oops</html>'),
+          cache: cache,
+          ruleEngine: RuleEngine(),
+        );
+
+        final flag = await manager.single('cached-flag');
+
+        expect(flag.isEnabled(), isTrue);
+        expect(await cache.getRules(), equals(good));
+      });
+
+      test('throws an ApiException when there is nothing to fall back to',
+          () async {
+        rawRulesBody = '<html>oops</html>';
+        final manager = buildManager(cache: NullCache());
+
+        await expectLater(
+          manager.single('new-dashboard'),
+          throwsA(isA<ApiException>()),
+        );
+      });
+
+      test('falls back to the saved copy and leaves it as it was', () async {
+        final cache = InMemoryCache();
+        final good = jsonEncode({
+          'flags': {
+            'cached-flag': {'value': true, 'type': 'boolean'},
+          },
+        });
+        await cache.setRules(good);
+        rawRulesBody = '<html>oops</html>';
+        final manager = buildManager(cache: cache);
+
+        final flag = await manager.single('cached-flag');
+
+        expect(flag.isEnabled(), isTrue);
+        expect(await cache.getRules(), equals(good));
+      });
+
+      test('does not serve a saved copy that is itself not a rules file',
+          () async {
+        // An older SDK version may have saved a bad body.
+        final cache = InMemoryCache();
+        await cache.setRules('<html>oops</html>');
+        failMetadata = true;
+        final manager = buildManager(cache: cache);
+
+        final flag = await manager.single('new-dashboard', defaultValue: false);
+
+        expect(flag.isEnabled(), isFalse);
+        await expectLater(
+          manager.single('new-dashboard'),
+          throwsA(isA<ApiException>()),
+        );
+      });
     });
 
     test('recovers on the next call once the rules can be loaded again', () async {

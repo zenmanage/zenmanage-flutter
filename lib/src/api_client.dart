@@ -9,6 +9,7 @@ import 'config/environment_token.dart';
 import 'context/context.dart';
 import 'exceptions/exceptions.dart';
 import 'logging/logger.dart';
+import 'rules_body.dart';
 import 'version.dart';
 
 /// Fetches rules from the Zenmanage API
@@ -168,6 +169,15 @@ class ApiClient {
       if (rulesResponse.statusCode != 200) {
         throw ApiException(
           'CDN request failed with status ${rulesResponse.statusCode}',
+          statusCode: rulesResponse.statusCode,
+        );
+      }
+
+      // A 200 with a body that is not a rules file is a failed load. Reading it
+      // here keeps it out of the caches, and the retry loop gets another go.
+      if (!isRulesBody(rulesResponse.body)) {
+        throw ApiException(
+          'CDN response is not a valid rules file',
           statusCode: rulesResponse.statusCode,
         );
       }
