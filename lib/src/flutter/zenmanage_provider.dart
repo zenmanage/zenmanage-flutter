@@ -32,6 +32,16 @@ class ZenmanageProvider extends InheritedWidget {
 }
 
 /// Initializes the SDK asynchronously and exposes it via [ZenmanageProvider].
+///
+/// While [Zenmanage.initialize] runs, it shows [loadingBuilder] (or an empty
+/// box). Then it shows [child] inside a [ZenmanageProvider].
+///
+/// If initialization fails, the rules could not be loaded. The app still
+/// starts: unless you pass an [errorBuilder], it shows [child] anyway, and
+/// every flag read falls back to the default you gave it (or to the saved or
+/// in-memory rules, when there are any). Use [onError] to find out about the
+/// failure without changing what is on screen. With an [errorBuilder], the
+/// error screen replaces [child], as before.
 class ZenmanageInitializer extends StatefulWidget {
   /// Creates a startup wrapper that initializes Zenmanage before rendering [child].
   const ZenmanageInitializer({
@@ -41,6 +51,7 @@ class ZenmanageInitializer extends StatefulWidget {
     this.contexts = const <Context>[],
     this.loadingBuilder,
     this.errorBuilder,
+    this.onError,
   });
 
   /// SDK instance to initialize and provide.
@@ -56,7 +67,17 @@ class ZenmanageInitializer extends StatefulWidget {
   final WidgetBuilder? loadingBuilder;
 
   /// Optional error UI when initialization fails.
+  ///
+  /// It replaces [child]. Leave it out to show [child] after a failed load, so
+  /// the app runs on its flag defaults.
   final Widget Function(BuildContext, Object, StackTrace?)? errorBuilder;
+
+  /// Called once with the error when initialization fails.
+  ///
+  /// It runs whether or not you pass an [errorBuilder], and it doesn't change
+  /// what is shown. Use it to log the failure or send it to your error
+  /// reporting. An exception thrown from it is not caught.
+  final void Function(Object error, StackTrace? stackTrace)? onError;
 
   @override
   State<ZenmanageInitializer> createState() => _ZenmanageInitializerState();
@@ -70,6 +91,16 @@ class _ZenmanageInitializerState extends State<ZenmanageInitializer> {
     super.initState();
     _initializationFuture = widget.zenmanage.initialize(
       contexts: widget.contexts,
+    );
+    // The load can fail after this widget has left the tree. The failure is
+    // still worth reporting then, but `widget` must not be read once the state
+    // is disposed, so keep the callback from now to fall back on.
+    final startedWith = widget.onError;
+    _initializationFuture.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {
+        (mounted ? widget.onError : startedWith)?.call(error, stackTrace);
+      },
     );
   }
 
@@ -86,10 +117,9 @@ class _ZenmanageInitializerState extends State<ZenmanageInitializer> {
               snapshot.stackTrace,
             );
           }
-          return const SizedBox.shrink();
-        }
-
-        if (snapshot.connectionState != ConnectionState.done) {
+          // No error screen was asked for, so fall through to the app. Flag
+          // reads use their defaults while the rules can't be loaded.
+        } else if (snapshot.connectionState != ConnectionState.done) {
           if (widget.loadingBuilder != null) {
             return widget.loadingBuilder!(context);
           }

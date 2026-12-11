@@ -2,6 +2,8 @@
 // the older Flutter versions this package still supports.
 // ignore_for_file: deprecated_member_use
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zenmanage/zenmanage.dart';
@@ -62,6 +64,19 @@ class _FakeZenmanage extends Zenmanage {
   @override
   Future<void> initialize({List<Context>? contexts}) =>
       _flagManager.prefetch(contexts: contexts);
+}
+
+/// A [Zenmanage] whose startup load finishes when the test says so.
+class _SlowZenmanage extends Zenmanage {
+  _SlowZenmanage()
+      : super(
+          ConfigBuilder.create().withEnvironmentToken('mob_test_token').build(),
+        );
+
+  final Completer<void> done = Completer<void>();
+
+  @override
+  Future<void> initialize({List<Context>? contexts}) => done.future;
 }
 
 const _rulesWithDashboard =
@@ -234,8 +249,28 @@ void main() {
       expect(find.textContaining('error:'), findsOneWidget);
     });
 
-    testWidgets('ZenmanageInitializer defaults to an empty box on error',
+    testWidgets(
+        'ZenmanageInitializer shows errorBuilder when initialization fails',
         (tester) async {
+      final zenmanage = _FakeZenmanage(rulesJson: '', shouldFail: true);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ZenmanageInitializer(
+            zenmanage: zenmanage,
+            errorBuilder: (_, error, __) => Text('error: $error'),
+            child: const Text('ready'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('error:'), findsOneWidget);
+    });
+
+    testWidgets(
+        'ZenmanageInitializer shows the child when loading fails and '
+        'there is no errorBuilder', (tester) async {
       final zenmanage = _FakeZenmanage(rulesJson: '', shouldFail: true);
 
       await tester.pumpWidget(
@@ -248,8 +283,158 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('ready'), findsOneWidget);
+    });
+
+    testWidgets(
+        'a flag builder in the child gets its default after a failed '
+        'load', (tester) async {
+      final zenmanage = _FakeZenmanage(rulesJson: '', shouldFail: true);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ZenmanageInitializer(
+            zenmanage: zenmanage,
+            child: ZenmanageFlagBuilder(
+              flagKey: 'new-dashboard',
+              defaultValue: true,
+              builder: (_, snapshot) {
+                if (!snapshot.hasData) return const Text('loading');
+                return Text('enabled: ${snapshot.data!.isEnabled()}');
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('enabled: true'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'ZenmanageInitializer still shows loadingBuilder while it '
+        'loads and no errorBuilder is given', (tester) async {
+      final zenmanage = _FakeZenmanage(rulesJson: '', shouldFail: true);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ZenmanageInitializer(
+            zenmanage: zenmanage,
+            loadingBuilder: (_) => const Text('loading'),
+            child: const Text('ready'),
+          ),
+        ),
+      );
+      expect(find.text('loading'), findsOneWidget);
       expect(find.text('ready'), findsNothing);
-      expect(find.byType(SizedBox), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(find.text('loading'), findsNothing);
+      expect(find.text('ready'), findsOneWidget);
+    });
+
+    testWidgets(
+        'onError is called once with the error and the child is still '
+        'shown', (tester) async {
+      final zenmanage = _FakeZenmanage(rulesJson: '', shouldFail: true);
+      final errors = <Object>[];
+      final traces = <StackTrace?>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ZenmanageInitializer(
+            zenmanage: zenmanage,
+            onError: (error, stackTrace) {
+              errors.add(error);
+              traces.add(stackTrace);
+            },
+            child: const Text('ready'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // A rebuild must not report the same failure again.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ZenmanageInitializer(
+            zenmanage: zenmanage,
+            onError: (error, stackTrace) => errors.add(error),
+            child: const Text('ready'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(errors, hasLength(1));
+      expect(errors.single, isA<ApiException>());
+      expect(traces.single, isNotNull);
+      expect(find.text('ready'), findsOneWidget);
+    });
+
+    testWidgets('onError is called when an errorBuilder replaces the child',
+        (tester) async {
+      final zenmanage = _FakeZenmanage(rulesJson: '', shouldFail: true);
+      final errors = <Object>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ZenmanageInitializer(
+            zenmanage: zenmanage,
+            onError: (error, _) => errors.add(error),
+            errorBuilder: (_, error, __) => const Text('error screen'),
+            child: const Text('ready'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(errors, hasLength(1));
+      expect(find.text('error screen'), findsOneWidget);
+      expect(find.text('ready'), findsNothing);
+    });
+
+    testWidgets('onError is still called when the load fails after the '
+        'initializer left the tree', (tester) async {
+      final zenmanage = _SlowZenmanage();
+      final errors = <Object>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ZenmanageInitializer(
+            zenmanage: zenmanage,
+            onError: (error, _) => errors.add(error),
+            child: const Text('ready'),
+          ),
+        ),
+      );
+      await tester.pumpWidget(const MaterialApp(home: Text('other screen')));
+
+      zenmanage.done.completeError(ApiException('late failure'));
+      await tester.pumpAndSettle();
+
+      expect(errors, hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('onError is not called when initialization succeeds',
+        (tester) async {
+      final zenmanage = _FakeZenmanage(rulesJson: _rulesWithDashboard);
+      var calls = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ZenmanageInitializer(
+            zenmanage: zenmanage,
+            onError: (_, __) => calls++,
+            child: const Text('ready'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(calls, 0);
+      expect(find.text('ready'), findsOneWidget);
     });
 
     testWidgets('ZenmanageFlagBuilder resolves the actual flag value',

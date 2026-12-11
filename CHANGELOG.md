@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `ZenmanageInitializer` has an `onError` callback. It is called once with the error when the rules can't be loaded at startup, and it doesn't change what is shown.
+
+### Changed
+- `ZenmanageInitializer` now shows `child` when the rules can't be loaded and there is no `errorBuilder`. Before, it showed an empty box, so an outage on first start gave the user a blank screen and the app never got to use its flag defaults. If you pass an `errorBuilder`, nothing changes: it still replaces `child`. If you relied on the empty box, pass an `errorBuilder` that returns one.
+
 ### Fixed
 - A rules file that can't be read no longer replaces the saved rules. When the CDN answers 200 with something that isn't a rules file (an HTML error page, an empty or cut-off body, an error object), the SDK used to save it over the good copy and treat it as fresh for the whole cache lifetime. Now it counts as a failed load: the fetch is retried, the saved copy stays, and the SDK falls back to it. A saved copy that isn't a rules file is no longer used as a fallback, and when no saved copy is usable, the rules already in memory keep being served until a load succeeds.
 
