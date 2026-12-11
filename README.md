@@ -111,6 +111,23 @@ class MyApp extends StatelessWidget {
 }
 ```
 
+If the rules can't be loaded at startup (the API is down, say), the app still
+starts. `ZenmanageInitializer` shows `child` anyway, and each flag uses the
+default you gave it. Pass `onError` to learn of the failure, for example to
+log it. It doesn't change what is shown:
+
+```dart
+ZenmanageInitializer(
+  zenmanage: zenmanage,
+  onError: (error, stackTrace) => reportError(error, stackTrace),
+  child: const MyHome(),
+)
+```
+
+To show your own screen instead of `child` after a failed load, pass
+`errorBuilder`. It replaces `child`, so use it only when the app can't run
+without the rules.
+
 ## Common Use Cases
 
 ### Roll Out a New Feature Gradually
@@ -470,6 +487,7 @@ class ZenmanageInitializer extends StatefulWidget {
     List<Context> contexts = const <Context>[],
     WidgetBuilder? loadingBuilder,
     Widget Function(BuildContext, Object, StackTrace?)? errorBuilder,
+    void Function(Object error, StackTrace? stackTrace)? onError,
   });
 }
 
