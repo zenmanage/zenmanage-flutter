@@ -297,6 +297,21 @@ void main() {
       expect(metadataRequests(), equals(3));
     });
 
+    test('retries a network error for three attempts in total', () async {
+      await server.close(force: true);
+      final logger = _RecordingLogger();
+
+      await expectLater(
+        clientWith(logger: logger).fetchRules(),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.statusCode, 'statusCode', isNull)
+              .having((e) => e.message, 'message', contains('after 3 attempts')),
+        ),
+      );
+      expect(logger.where('warn'), hasLength(3));
+    });
+
     test('does not retry a malformed token (nothing is sent)', () async {
       handler = respondWithRules;
       final client = ApiClient(
