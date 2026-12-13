@@ -342,7 +342,7 @@ ConfigBuilder.create()
 
 ### Request Timeout and Retries
 
-A rules request waits up to 10 seconds by default. If it fails, the SDK tries again, up to 3 attempts in total with 100ms and then 200ms of backoff. A rejected token (HTTP 401 or 403) is not retried, since another attempt with the same token can't succeed. This is the same behavior as the other Zenmanage SDKs.
+A rules request waits up to 10 seconds by default. If it fails, the SDK tries again, up to 3 attempts in total with 100ms and then 200ms of backoff. It is not retried when another attempt can't succeed: a rejected token (HTTP 401 or 403), or a 404 from the API. This is the same behavior as the other Zenmanage SDKs.
 
 ```dart
 ConfigBuilder.create()

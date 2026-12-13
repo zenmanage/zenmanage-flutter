@@ -245,6 +245,58 @@ void main() {
       expect(metadataRequests(), equals(1));
     });
 
+    test('does not retry a metadata request that answers 404', () async {
+      handler = (request) => respondJson(request, 404, {'error': 'nope'});
+
+      await expectLater(
+        clientWith().fetchRules(),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'statusCode', 404)),
+      );
+      expect(metadataRequests(), equals(1));
+    });
+
+    test('stops retrying once a later metadata request answers 404', () async {
+      handler = (request) => respondJson(
+            request,
+            metadataRequests() == 1 ? 500 : 404,
+            {'error': 'nope'},
+          );
+
+      await expectLater(
+        clientWith().fetchRules(),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'statusCode', 404)),
+      );
+      expect(metadataRequests(), equals(2));
+    });
+
+    test('retries a rules file the CDN answers 404 for', () async {
+      var cdnHits = 0;
+      handler = (request) async {
+        if (request.uri.path == '/v1/flag-json') {
+          await respondWithRules(request);
+        } else if (++cdnHits < 3) {
+          await respondJson(request, 404, {'error': 'not yet'});
+        } else {
+          await respondWithRules(request);
+        }
+      };
+
+      final result = await clientWith().fetchRules();
+
+      expect(result['rules'], contains('flags'));
+      expect(cdnHits, equals(3));
+    });
+
+    test('retries a rate limited request (429)', () async {
+      handler = (request) => respondJson(request, 429, {'error': 'slow down'});
+
+      await expectLater(
+        clientWith().fetchRules(),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'statusCode', 429)),
+      );
+      expect(metadataRequests(), equals(3));
+    });
+
     test('does not retry a malformed token (nothing is sent)', () async {
       handler = respondWithRules;
       final client = ApiClient(

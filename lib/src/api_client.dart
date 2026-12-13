@@ -60,8 +60,8 @@ class ApiClient {
   /// Step 2: GET the CDN URL to fetch the rules JSON.
   ///
   /// Each failed attempt is retried (up to [maxAttempts] in total, with
-  /// exponential backoff). A rejected token (HTTP 401 or 403) is not retried,
-  /// since another attempt with the same token cannot succeed.
+  /// exponential backoff), except when another attempt cannot succeed: a 401 or
+  /// 403 from either request, or a 404 from the metadata request.
   ///
   /// Throws [ConfigurationException] if token is invalid
   /// Throws [ApiException] if the request fails
@@ -82,8 +82,11 @@ class ApiClient {
         await Future<void>.delayed(delay);
       }
 
+      int? metadataStatus;
       try {
-        final rules = await _fetchRulesOnce();
+        final rules = await _fetchRulesOnce(
+          onMetadataStatus: (status) => metadataStatus = status,
+        );
         _logger.info('Successfully fetched rules', {'attempt': attempt});
         return rules;
       } on ApiException catch (e) {
@@ -94,7 +97,7 @@ class ApiClient {
           if (e.statusCode != null) 'statusCode': e.statusCode,
         });
 
-        if (_isRejectedToken(e)) {
+        if (_cannotSucceedOnRetry(e.statusCode, metadataStatus)) {
           rethrow;
         }
       }
@@ -108,10 +111,14 @@ class ApiClient {
     );
   }
 
-  bool _isRejectedToken(ApiException e) =>
-      e.statusCode == 401 || e.statusCode == 403;
+  // A 404 is final only from the metadata request. The rules file it points to
+  // can lag behind the link, so a 404 from the CDN is worth another attempt.
+  bool _cannotSucceedOnRetry(int? failedStatus, int? metadataStatus) =>
+      failedStatus == 401 || failedStatus == 403 || metadataStatus == 404;
 
-  Future<Map<String, dynamic>> _fetchRulesOnce() async {
+  Future<Map<String, dynamic>> _fetchRulesOnce({
+    required void Function(int status) onMetadataStatus,
+  }) async {
     try {
       // Step 1: Get CDN URL from metadata endpoint
       final metadataUrl = Uri.parse('$_apiEndpoint/v1/flag-json');
@@ -126,6 +133,8 @@ class ApiClient {
           );
         },
       );
+
+      onMetadataStatus(metadataResponse.statusCode);
 
       if (metadataResponse.statusCode == 401 || metadataResponse.statusCode == 403) {
         throw ApiException(
