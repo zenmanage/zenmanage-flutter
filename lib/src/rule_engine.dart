@@ -754,13 +754,14 @@ class RuleEngine {
         .toList();
   }
 
-  // A number is clamped before it becomes an int: JSON such as 1e400 decodes
-  // as Infinity, which has no int value.
+  // Clamped before it becomes an int: JSON such as 1e400 decodes as Infinity,
+  // which has no int value. NaN is unreadable, and clamp() would make it 100.
   int? _toPercentage(dynamic value) {
-    if (value is num) {
-      return value.clamp(0, 100).toInt();
+    final number = value is String ? num.tryParse(value) : value;
+    if (number is! num || number.isNaN) {
+      return null;
     }
-    return _toInt(value)?.clamp(0, 100);
+    return number.clamp(0, 100).toInt();
   }
 
   int? _toInt(dynamic value) {

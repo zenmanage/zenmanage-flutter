@@ -723,7 +723,16 @@ void main() {
       }
 
       // 1e400 is too large for a double, so it decodes as Infinity.
-      for (final percentage in <String>['101', '150', '150.5', '"150"', '1e300', '1e400']) {
+      for (final percentage in <String>[
+        '101',
+        '150',
+        '150.5',
+        '"150"',
+        '"150.5"',
+        '"99999999999999999999"',
+        '1e300',
+        '1e400',
+      ]) {
         test('$percentage includes everyone with an identifier', () {
           for (var i = 0; i < 100; i++) {
             expect(
@@ -739,7 +748,16 @@ void main() {
         });
       }
 
-      for (final percentage in <String>['-1', '-50', '"-50"', '-1e400']) {
+      for (final percentage in <String>[
+        '-1',
+        '-50',
+        '"-50"',
+        '"-50.5"',
+        '"-99999999999999999999"',
+        '-1e400',
+        '"NaN"',
+        '"half"',
+      ]) {
         test('$percentage includes nobody', () {
           for (var i = 0; i < 100; i++) {
             expect(
