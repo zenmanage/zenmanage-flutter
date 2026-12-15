@@ -636,6 +636,48 @@ void main() {
       expect(flag!.isEnabled(), isTrue);
     });
 
+    group('rollout percentage outside 0 to 100', () {
+      bool isInRollout(String percentage, {List<Context>? contexts}) {
+        final flag = engine.evaluateFlag(
+          flagKey: 'new-dashboard',
+          rulesJson:
+              '{"flags":[{"key":"new-dashboard","type":"boolean","target":{"value":{"value":{"boolean":false}}},"rules":[],"rollout":{"percentage":$percentage,"salt":"abc123","target":{"value":{"value":{"boolean":true}}},"rules":[]}}]}',
+          contexts: contexts ?? <Context>[Context.user(id: 'user_1')],
+        );
+
+        return flag!.isEnabled();
+      }
+
+      // 1e400 is too large for a double, so it decodes as Infinity.
+      for (final percentage in <String>['101', '150', '150.5', '"150"', '1e300', '1e400']) {
+        test('$percentage includes everyone with an identifier', () {
+          for (var i = 0; i < 100; i++) {
+            expect(
+              isInRollout(percentage, contexts: <Context>[Context.user(id: 'user_$i')]),
+              isTrue,
+              reason: 'user_$i',
+            );
+          }
+        });
+
+        test('$percentage leaves out a context without an identifier', () {
+          expect(isInRollout(percentage, contexts: <Context>[]), isFalse);
+        });
+      }
+
+      for (final percentage in <String>['-1', '-50', '"-50"', '-1e400']) {
+        test('$percentage includes nobody', () {
+          for (var i = 0; i < 100; i++) {
+            expect(
+              isInRollout(percentage, contexts: <Context>[Context.user(id: 'user_$i')]),
+              isFalse,
+              reason: 'user_$i',
+            );
+          }
+        });
+      }
+    });
+
     group('json flag type support', () {
       // Mirrors a real rules payload with a json-typed flag alongside flags
       // of the other supported types.

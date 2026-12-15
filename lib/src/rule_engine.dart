@@ -202,14 +202,11 @@ class RuleEngine {
 
     final rollout = _asMap(flag['rollout']);
     if (rollout != null) {
-      final percentage = _toInt(rollout['percentage']);
+      final percentage = _toPercentage(rollout['percentage']);
       final salt = rollout['salt']?.toString() ?? '';
       final contextIdentifier = _resolveContextIdentifier(contexts);
 
-      if (percentage != null &&
-          percentage >= 0 &&
-          percentage <= 100 &&
-          _isInBucket(salt, contextIdentifier, percentage)) {
+      if (percentage != null && _isInBucket(salt, contextIdentifier, percentage)) {
         target = _asMap(rollout['target']) ?? target;
         final rolloutRules = _asMapList(rollout['rules']);
         if (rolloutRules.isNotEmpty) {
@@ -726,6 +723,15 @@ class RuleEngine {
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
+  }
+
+  // A number is clamped before it becomes an int: JSON such as 1e400 decodes
+  // as Infinity, which has no int value.
+  int? _toPercentage(dynamic value) {
+    if (value is num) {
+      return value.clamp(0, 100).toInt();
+    }
+    return _toInt(value)?.clamp(0, 100);
   }
 
   int? _toInt(dynamic value) {
