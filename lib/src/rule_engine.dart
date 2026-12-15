@@ -77,9 +77,7 @@ class RuleEngine {
       return Flag(
         key: flagKey,
         value: resolved,
-        type: value == null
-            ? _inferType(resolved)
-            : _resolveFlagType(flagData, resolved),
+        type: value == null ? _inferType(resolved) : flagData['type'].toString(),
       );
     } catch (_) {
       return null;
@@ -129,7 +127,7 @@ class RuleEngine {
           Flag(
             key: key,
             value: resolved,
-            type: _resolveFlagType(flagData, resolved),
+            type: flagData['type'].toString(),
           ),
         );
       }
@@ -158,7 +156,15 @@ class RuleEngine {
     return null;
   }
 
+  /// The flags of a rules file that the SDK can read. A flag with no type is
+  /// left out, so it is treated as missing and the caller's default is used.
   List<Map<String, dynamic>> _normalizeFlags(Map<String, dynamic> payload) {
+    return _rawFlags(payload)
+        .where((flag) => flag['type']?.toString().isNotEmpty ?? false)
+        .toList();
+  }
+
+  List<Map<String, dynamic>> _rawFlags(Map<String, dynamic> payload) {
     final rawFlags = payload['flags'];
     if (rawFlags is List) {
       return rawFlags
@@ -182,6 +188,7 @@ class RuleEngine {
           // Simplified shape: {"value": ..., "type": ...} directly, without
           // the nested target/rules/rollout structure.
           final rawValue = map['value'];
+          final declaredType = map['type']?.toString() ?? '';
           return <String, dynamic>{
             'key': entry.key.toString(),
             'target': <String, dynamic>{
@@ -189,7 +196,7 @@ class RuleEngine {
                 'value': rawValue,
               },
             },
-            'type': map['type']?.toString() ?? _inferType(rawValue),
+            'type': declaredType.isEmpty ? _inferType(rawValue) : declaredType,
             'rules': const <Map<String, dynamic>>[],
           };
         }
@@ -648,14 +655,6 @@ class RuleEngine {
       name: 'zenmanage.rule_engine',
       level: 900, // warning
     );
-  }
-
-  String _resolveFlagType(Map<String, dynamic> flag, dynamic value) {
-    final explicit = flag['type']?.toString();
-    if (explicit != null && explicit.isNotEmpty) {
-      return explicit;
-    }
-    return _inferType(value);
   }
 
   String _inferType(dynamic value) {

@@ -297,16 +297,6 @@ void main() {
       expect(flag!.asNumber(), equals(42));
     });
 
-    test('infers flag type from value when the type field is absent', () {
-      const rulesJson =
-          '{"flags":[{"key":"untyped","target":{"value":{"value":{"string":"hello"}}},"rules":[]}]}';
-
-      final flag = engine.evaluateFlag(flagKey: 'untyped', rulesJson: rulesJson);
-
-      expect(flag, isNotNull);
-      expect(flag!.type, equals('string'));
-    });
-
     test('rule matches via a clauses list requiring every condition', () {
       const rulesJson =
           '{"flags":[{"key":"multi-cond","type":"boolean","target":{"value":{"value":{"boolean":false}}},"rules":[{"position":1,"clauses":[{"selector":"attribute","selector_subtype":"country","comparer":"equals","values":["US"]},{"selector":"attribute","selector_subtype":"plan","comparer":"equals","values":["pro"]}],"value":{"value":{"boolean":true}}}]}]}';
@@ -680,6 +670,42 @@ void main() {
       for (final comparer in <String>['notequal', 'not_equals', 'notcontains', 'notstartswith', 'notendswith']) {
         test('$comparer is still applied', () {
           expect(serve(criteria('attribute', comparer)), equals('first'));
+        });
+      }
+    });
+
+    group('flag with no type', () {
+      const value = '"target":{"value":{"value":{"string":"control"}}},"rules":[]';
+      const other = '{"key":"other","type":"boolean","target":{"value":{"value":{"boolean":true}}},"rules":[]}';
+      final shapes = <String, String>{
+        'in a list, without the field': '{"flags":[{"key":"mode",$value},$other]}',
+        'in a list, with a null type': '{"flags":[{"key":"mode","type":null,$value},$other]}',
+        'in a list, with an empty type': '{"flags":[{"key":"mode","type":"",$value},$other]}',
+        'in a map': '{"flags":{"mode":{$value},"other":$other}}',
+      };
+
+      shapes.forEach((shape, rulesJson) {
+        test('$shape is treated as missing', () {
+          expect(
+            engine.evaluateFlag(flagKey: 'mode', rulesJson: rulesJson, defaultValue: 'unset'),
+            isNull,
+          );
+          expect(
+            engine.evaluateAllFlags(rulesJson: rulesJson).map((flag) => flag.key),
+            equals(<String>['other']),
+          );
+        });
+      });
+
+      for (final entry in <String>['"control"', '{"value":"control"}', '{"value":"control","type":""}']) {
+        test('the simplified shape $entry still takes its type from the value', () {
+          final rulesJson = '{"flags":{"mode":$entry}}';
+
+          final flag = engine.evaluateFlag(flagKey: 'mode', rulesJson: rulesJson);
+
+          expect(flag!.type, equals('string'));
+          expect(flag.asString(), equals('control'));
+          expect(engine.evaluateAllFlags(rulesJson: rulesJson).single.type, equals('string'));
         });
       }
     });
