@@ -14,6 +14,24 @@ import 'flag/flag.dart';
 class RuleEngine {
   static final List<int> _crc32Table = _createCrc32Table();
 
+  /// The comparers this SDK can apply, without separators. Each can also be
+  /// negated with a `not` prefix.
+  static const Set<String> _knownComparers = <String>{
+    'equal',
+    'equals',
+    'contains',
+    'in',
+    'startswith',
+    'endswith',
+    'gt',
+    'gte',
+    'lt',
+    'lte',
+    'isnull',
+    'notnull',
+    'regex',
+  };
+
   /// Evaluates a single flag against the given rules and context
   ///
   /// Returns the flag value or null if the flag is not found
@@ -59,9 +77,7 @@ class RuleEngine {
       return Flag(
         key: flagKey,
         value: resolved,
-        type: value == null
-            ? _inferType(resolved)
-            : _resolveFlagType(flagData, resolved),
+        type: value == null ? _inferType(resolved) : flagData['type'].toString(),
       );
     } catch (_) {
       return null;
@@ -111,7 +127,7 @@ class RuleEngine {
           Flag(
             key: key,
             value: resolved,
-            type: _resolveFlagType(flagData, resolved),
+            type: flagData['type'].toString(),
           ),
         );
       }
@@ -140,7 +156,15 @@ class RuleEngine {
     return null;
   }
 
+  /// The flags of a rules file that the SDK can read. A flag with no type is
+  /// left out, so it is treated as missing and the caller's default is used.
   List<Map<String, dynamic>> _normalizeFlags(Map<String, dynamic> payload) {
+    return _rawFlags(payload)
+        .where((flag) => flag['type']?.toString().isNotEmpty ?? false)
+        .toList();
+  }
+
+  List<Map<String, dynamic>> _rawFlags(Map<String, dynamic> payload) {
     final rawFlags = payload['flags'];
     if (rawFlags is List) {
       return rawFlags
@@ -164,6 +188,7 @@ class RuleEngine {
           // Simplified shape: {"value": ..., "type": ...} directly, without
           // the nested target/rules/rollout structure.
           final rawValue = map['value'];
+          final declaredType = map['type']?.toString() ?? '';
           return <String, dynamic>{
             'key': entry.key.toString(),
             'target': <String, dynamic>{
@@ -171,7 +196,7 @@ class RuleEngine {
                 'value': rawValue,
               },
             },
-            'type': map['type']?.toString() ?? _inferType(rawValue),
+            'type': declaredType.isEmpty ? _inferType(rawValue) : declaredType,
             'rules': const <Map<String, dynamic>>[],
           };
         }
@@ -202,14 +227,11 @@ class RuleEngine {
 
     final rollout = _asMap(flag['rollout']);
     if (rollout != null) {
-      final percentage = _toInt(rollout['percentage']);
+      final percentage = _toPercentage(rollout['percentage']);
       final salt = rollout['salt']?.toString() ?? '';
       final contextIdentifier = _resolveContextIdentifier(contexts);
 
-      if (percentage != null &&
-          percentage >= 0 &&
-          percentage <= 100 &&
-          _isInBucket(salt, contextIdentifier, percentage)) {
+      if (percentage != null && _isInBucket(salt, contextIdentifier, percentage)) {
         target = _asMap(rollout['target']) ?? target;
         final rolloutRules = _asMapList(rollout['rules']);
         if (rolloutRules.isNotEmpty) {
@@ -264,6 +286,12 @@ class RuleEngine {
     final comparer = (condition['comparer'] ?? condition['operator'])?.toString();
 
     if (selector == null || comparer == null) {
+      return false;
+    }
+
+    // Checked before any negation: the opposite of a comparer that can't be
+    // applied would match everyone.
+    if (!_isKnownComparer(comparer)) {
       return false;
     }
 
@@ -397,6 +425,12 @@ class RuleEngine {
     }
 
     return false;
+  }
+
+  bool _isKnownComparer(String comparer) {
+    final normalized = comparer.toLowerCase().replaceAll(RegExp('[-_]'), '');
+    return _knownComparers.contains(normalized) ||
+        (normalized.startsWith('not') && _knownComparers.contains(normalized.substring(3)));
   }
 
   /// Whether a context or segment comparer matches the listed contexts (`true`) or
@@ -623,14 +657,6 @@ class RuleEngine {
     );
   }
 
-  String _resolveFlagType(Map<String, dynamic> flag, dynamic value) {
-    final explicit = flag['type']?.toString();
-    if (explicit != null && explicit.isNotEmpty) {
-      return explicit;
-    }
-    return _inferType(value);
-  }
-
   String _inferType(dynamic value) {
     if (value is bool) return 'boolean';
     if (value is num) return 'number';
@@ -726,6 +752,16 @@ class RuleEngine {
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
+  }
+
+  // Clamped before it becomes an int: JSON such as 1e400 decodes as Infinity,
+  // which has no int value. NaN is unreadable, and clamp() would make it 100.
+  int? _toPercentage(dynamic value) {
+    final number = value is String ? num.tryParse(value) : value;
+    if (number is! num || number.isNaN) {
+      return null;
+    }
+    return number.clamp(0, 100).toInt();
   }
 
   int? _toInt(dynamic value) {

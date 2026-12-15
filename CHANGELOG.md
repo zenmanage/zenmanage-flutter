@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.1.2
+
+Released on 2026-12-14.
+
+### Fixed
+- A rollout percentage above 100 in the rules file now includes every context with an identifier. Before, it left everyone out of the rollout. A percentage below 0 still includes nobody.
+- A rule with a comparer this SDK version doesn't know is now skipped, and later rules still apply. Before, a negated one (such as `not_sounds_like`) matched everyone.
+- A flag with no `type` in the rules file is now treated as missing: `single()` serves your default and `all()` leaves it out. Before, the SDK guessed the type from the value and served it.
+
 ## 2.1.1
 
 Released on 2026-12-13.

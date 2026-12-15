@@ -297,16 +297,6 @@ void main() {
       expect(flag!.asNumber(), equals(42));
     });
 
-    test('infers flag type from value when the type field is absent', () {
-      const rulesJson =
-          '{"flags":[{"key":"untyped","target":{"value":{"value":{"string":"hello"}}},"rules":[]}]}';
-
-      final flag = engine.evaluateFlag(flagKey: 'untyped', rulesJson: rulesJson);
-
-      expect(flag, isNotNull);
-      expect(flag!.type, equals('string'));
-    });
-
     test('rule matches via a clauses list requiring every condition', () {
       const rulesJson =
           '{"flags":[{"key":"multi-cond","type":"boolean","target":{"value":{"value":{"boolean":false}}},"rules":[{"position":1,"clauses":[{"selector":"attribute","selector_subtype":"country","comparer":"equals","values":["US"]},{"selector":"attribute","selector_subtype":"plan","comparer":"equals","values":["pro"]}],"value":{"value":{"boolean":true}}}]}]}';
@@ -634,6 +624,150 @@ void main() {
       );
 
       expect(flag!.isEnabled(), isTrue);
+    });
+
+    group('comparer the SDK does not know', () {
+      final identified = <Context>[
+        Context.user(id: 'user_1', attributes: <String, dynamic>{'plan': 'free'}),
+      ];
+
+      String? serve(String firstRule, {List<Context>? contexts}) {
+        final flag = engine.evaluateFlag(
+          flagKey: 'mode',
+          rulesJson:
+              '{"flags":[{"key":"mode","type":"string","target":{"value":{"value":{"string":"fallback"}}},"rules":[{"position":1,$firstRule,"value":{"value":{"string":"first"}}},{"position":2,"criteria":{"selector":"attribute","selector_subtype":"plan","comparer":"equal","values":[{"identifier":"free"}]},"value":{"value":{"string":"second"}}}]}]}',
+          contexts: contexts ?? identified,
+        );
+
+        return flag?.asString();
+      }
+
+      String criteria(String selector, String comparer) =>
+          '"criteria":{"selector":"$selector","selector_subtype":"plan","comparer":"$comparer","values":[{"identifier":"other"}]}';
+
+      for (final comparer in <String>['sounds_like', 'not_sounds_like', 'notsoundslike', 'not-sounds-like']) {
+        for (final selector in <String>['context', 'segment', 'attribute', 'plan']) {
+          test('$comparer on a $selector rule skips it', () {
+            expect(serve(criteria(selector, comparer)), equals('second'));
+          });
+        }
+
+        test('$comparer skips the rule for a context without the attribute', () {
+          final contexts = <Context>[Context.user(id: 'user_2')];
+
+          expect(serve(criteria('attribute', comparer), contexts: contexts), equals('fallback'));
+          expect(serve(criteria('plan', comparer), contexts: contexts), equals('fallback'));
+        });
+
+        test('$comparer in a clause skips the rule', () {
+          expect(
+            serve('"clauses":[{"attribute":"plan","operator":"$comparer","value":"other"}]'),
+            equals('second'),
+          );
+        });
+      }
+
+      for (final comparer in <String>['notequal', 'not_equals', 'notcontains', 'notstartswith', 'notendswith']) {
+        test('$comparer is still applied', () {
+          expect(serve(criteria('attribute', comparer)), equals('first'));
+        });
+      }
+    });
+
+    group('flag with no type', () {
+      const value = '"target":{"value":{"value":{"string":"control"}}},"rules":[]';
+      const other = '{"key":"other","type":"boolean","target":{"value":{"value":{"boolean":true}}},"rules":[]}';
+      final shapes = <String, String>{
+        'in a list, without the field': '{"flags":[{"key":"mode",$value},$other]}',
+        'in a list, with a null type': '{"flags":[{"key":"mode","type":null,$value},$other]}',
+        'in a list, with an empty type': '{"flags":[{"key":"mode","type":"",$value},$other]}',
+        'in a map': '{"flags":{"mode":{$value},"other":$other}}',
+      };
+
+      shapes.forEach((shape, rulesJson) {
+        test('$shape is treated as missing', () {
+          expect(
+            engine.evaluateFlag(flagKey: 'mode', rulesJson: rulesJson, defaultValue: 'unset'),
+            isNull,
+          );
+          expect(
+            engine.evaluateAllFlags(rulesJson: rulesJson).map((flag) => flag.key),
+            equals(<String>['other']),
+          );
+        });
+      });
+
+      for (final entry in <String>['"control"', '{"value":"control"}', '{"value":"control","type":""}']) {
+        test('the simplified shape $entry still takes its type from the value', () {
+          final rulesJson = '{"flags":{"mode":$entry}}';
+
+          final flag = engine.evaluateFlag(flagKey: 'mode', rulesJson: rulesJson);
+
+          expect(flag!.type, equals('string'));
+          expect(flag.asString(), equals('control'));
+          expect(engine.evaluateAllFlags(rulesJson: rulesJson).single.type, equals('string'));
+        });
+      }
+    });
+
+    group('rollout percentage outside 0 to 100', () {
+      bool isInRollout(String percentage, {List<Context>? contexts}) {
+        final flag = engine.evaluateFlag(
+          flagKey: 'new-dashboard',
+          rulesJson:
+              '{"flags":[{"key":"new-dashboard","type":"boolean","target":{"value":{"value":{"boolean":false}}},"rules":[],"rollout":{"percentage":$percentage,"salt":"abc123","target":{"value":{"value":{"boolean":true}}},"rules":[]}}]}',
+          contexts: contexts ?? <Context>[Context.user(id: 'user_1')],
+        );
+
+        return flag!.isEnabled();
+      }
+
+      // 1e400 is too large for a double, so it decodes as Infinity.
+      for (final percentage in <String>[
+        '101',
+        '150',
+        '150.5',
+        '"150"',
+        '"150.5"',
+        '"99999999999999999999"',
+        '1e300',
+        '1e400',
+      ]) {
+        test('$percentage includes everyone with an identifier', () {
+          for (var i = 0; i < 100; i++) {
+            expect(
+              isInRollout(percentage, contexts: <Context>[Context.user(id: 'user_$i')]),
+              isTrue,
+              reason: 'user_$i',
+            );
+          }
+        });
+
+        test('$percentage leaves out a context without an identifier', () {
+          expect(isInRollout(percentage, contexts: <Context>[]), isFalse);
+        });
+      }
+
+      for (final percentage in <String>[
+        '-1',
+        '-50',
+        '"-50"',
+        '"-50.5"',
+        '"-99999999999999999999"',
+        '-1e400',
+        '"NaN"',
+        '"half"',
+      ]) {
+        test('$percentage includes nobody', () {
+          for (var i = 0; i < 100; i++) {
+            expect(
+              isInRollout(percentage, contexts: <Context>[Context.user(id: 'user_$i')]),
+              isFalse,
+              reason: 'user_$i',
+            );
+          }
+        });
+      }
     });
 
     group('json flag type support', () {
