@@ -636,6 +636,54 @@ void main() {
       expect(flag!.isEnabled(), isTrue);
     });
 
+    group('comparer the SDK does not know', () {
+      final identified = <Context>[
+        Context.user(id: 'user_1', attributes: <String, dynamic>{'plan': 'free'}),
+      ];
+
+      String? serve(String firstRule, {List<Context>? contexts}) {
+        final flag = engine.evaluateFlag(
+          flagKey: 'mode',
+          rulesJson:
+              '{"flags":[{"key":"mode","type":"string","target":{"value":{"value":{"string":"fallback"}}},"rules":[{"position":1,$firstRule,"value":{"value":{"string":"first"}}},{"position":2,"criteria":{"selector":"attribute","selector_subtype":"plan","comparer":"equal","values":[{"identifier":"free"}]},"value":{"value":{"string":"second"}}}]}]}',
+          contexts: contexts ?? identified,
+        );
+
+        return flag?.asString();
+      }
+
+      String criteria(String selector, String comparer) =>
+          '"criteria":{"selector":"$selector","selector_subtype":"plan","comparer":"$comparer","values":[{"identifier":"other"}]}';
+
+      for (final comparer in <String>['sounds_like', 'not_sounds_like', 'notsoundslike', 'not-sounds-like']) {
+        for (final selector in <String>['context', 'segment', 'attribute', 'plan']) {
+          test('$comparer on a $selector rule skips it', () {
+            expect(serve(criteria(selector, comparer)), equals('second'));
+          });
+        }
+
+        test('$comparer skips the rule for a context without the attribute', () {
+          final contexts = <Context>[Context.user(id: 'user_2')];
+
+          expect(serve(criteria('attribute', comparer), contexts: contexts), equals('fallback'));
+          expect(serve(criteria('plan', comparer), contexts: contexts), equals('fallback'));
+        });
+
+        test('$comparer in a clause skips the rule', () {
+          expect(
+            serve('"clauses":[{"attribute":"plan","operator":"$comparer","value":"other"}]'),
+            equals('second'),
+          );
+        });
+      }
+
+      for (final comparer in <String>['notequal', 'not_equals', 'notcontains', 'notstartswith', 'notendswith']) {
+        test('$comparer is still applied', () {
+          expect(serve(criteria('attribute', comparer)), equals('first'));
+        });
+      }
+    });
+
     group('rollout percentage outside 0 to 100', () {
       bool isInRollout(String percentage, {List<Context>? contexts}) {
         final flag = engine.evaluateFlag(

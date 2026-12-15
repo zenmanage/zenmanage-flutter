@@ -14,6 +14,24 @@ import 'flag/flag.dart';
 class RuleEngine {
   static final List<int> _crc32Table = _createCrc32Table();
 
+  /// The comparers this SDK can apply, without separators. Each can also be
+  /// negated with a `not` prefix.
+  static const Set<String> _knownComparers = <String>{
+    'equal',
+    'equals',
+    'contains',
+    'in',
+    'startswith',
+    'endswith',
+    'gt',
+    'gte',
+    'lt',
+    'lte',
+    'isnull',
+    'notnull',
+    'regex',
+  };
+
   /// Evaluates a single flag against the given rules and context
   ///
   /// Returns the flag value or null if the flag is not found
@@ -264,6 +282,12 @@ class RuleEngine {
       return false;
     }
 
+    // Checked before any negation: the opposite of a comparer that can't be
+    // applied would match everyone.
+    if (!_isKnownComparer(comparer)) {
+      return false;
+    }
+
     final values = _extractConditionValues(condition);
 
     // Checked first: an empty segment has no values, and still has everyone outside it.
@@ -394,6 +418,12 @@ class RuleEngine {
     }
 
     return false;
+  }
+
+  bool _isKnownComparer(String comparer) {
+    final normalized = comparer.toLowerCase().replaceAll(RegExp('[-_]'), '');
+    return _knownComparers.contains(normalized) ||
+        (normalized.startsWith('not') && _knownComparers.contains(normalized.substring(3)));
   }
 
   /// Whether a context or segment comparer matches the listed contexts (`true`) or
