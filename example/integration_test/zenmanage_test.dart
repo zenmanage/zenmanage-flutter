@@ -23,7 +23,7 @@ import 'package:zenmanage/zenmanage.dart';
 import 'package:zenmanage_example/main.dart' show HomePage;
 
 const _token = 'mob_integration_test_token';
-const _prefsKey = 'zenmanage_rules';
+const _prefsKey = 'zenmanage.v2.rules';
 
 /// A stand-in for the Zenmanage API and CDN, listening on the loopback
 /// address.

@@ -13,7 +13,14 @@ import 'identifier_matching.dart';
 /// Rules are fetched from the API and cached. This engine evaluates them
 /// against the provided context for fast, sub-millisecond evaluation times.
 class RuleEngine {
+  /// Creates a rule engine. [onWarning] receives the warnings the engine has
+  /// for the rules it reads; it defaults to `dart:developer`'s log.
+  RuleEngine({void Function(String message)? onWarning})
+      : _onWarning = onWarning ?? _logWarning;
+
   static final List<int> _crc32Table = _createCrc32Table();
+
+  final void Function(String message) _onWarning;
 
   /// The marker last warned about, so a rules file this release can't match is
   /// reported once and not on every flag read.
@@ -153,6 +160,10 @@ class RuleEngine {
     final identifiers = IdentifierMatching.fromPayload(payload);
     if (identifiers.isUnmatchable) {
       _warnUnmatchable(payload['identifier_hash']);
+    } else {
+      // A file that can be matched ends the report, so a later one that can't
+      // is reported again.
+      _warnedMarker = null;
     }
     return identifiers;
   }
@@ -160,18 +171,25 @@ class RuleEngine {
   /// Warns that the rules list identifiers in a way this release can't match.
   /// Said once for a marker, not on every evaluation.
   void _warnUnmatchable(dynamic marker) {
-    final description = marker is Map ? marker['algorithm'].toString() : '$marker';
-    if (_warnedMarker == description) {
+    // Compared as a whole, so two markers with the same algorithm and a
+    // different problem (no salt, an empty one) are each reported. The salt is
+    // public, but it is not written to a log.
+    final seen = jsonEncode(marker);
+    if (_warnedMarker == seen) {
       return;
     }
-    _warnedMarker = description;
-    developer.log(
+    _warnedMarker = seen;
+
+    final algorithm = marker is Map ? marker['algorithm'] : null;
+    _onWarning(
       'The rules hash identifiers in a way this SDK release cannot match '
-      '(algorithm: $description), so no context or segment rule will match. '
-      'Upgrade the zenmanage SDK.',
-      name: 'zenmanage.rule_engine',
-      level: 900, // warning
+      '(algorithm: ${algorithm is String ? algorithm : 'none'}), so no context '
+      'or segment rule will match. Upgrade the zenmanage SDK.',
     );
+  }
+
+  static void _logWarning(String message) {
+    developer.log(message, name: 'zenmanage.rule_engine', level: 900); // warning
   }
 
   Map<String, dynamic>? _decodePayload(String rulesJson) {

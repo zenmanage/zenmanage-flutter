@@ -185,14 +185,14 @@ void main() {
       );
     });
 
-    test('default namespace saves rules under "zenmanage_rules_v2"', () async {
+    test('default namespace saves rules under "zenmanage.v2.rules"', () async {
       SharedPreferencesStorePlatform.instance = _FakePreferencesStore();
       final cache = SharedPreferencesCache();
       await cache.setRules('{"flags": {}}');
       await cache.initialize();
 
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('zenmanage_rules_v2'), equals('{"flags": {}}'));
+      expect(prefs.getString('zenmanage.v2.rules'), equals('{"flags": {}}'));
       // The key of the releases before hashed identifiers is left alone.
       expect(prefs.getString('zenmanage_rules'), isNull);
     });
@@ -205,13 +205,29 @@ void main() {
       expect(await cache.getRules(), isNull);
     });
 
-    test('custom namespace is wrapped as "zenmanage_<namespace>_v2"', () async {
+    test('custom namespace is wrapped as "zenmanage.v2.<namespace>"', () async {
       SharedPreferencesStorePlatform.instance = _FakePreferencesStore();
       final cache = SharedPreferencesCache(namespace: 'staging');
       await cache.setRules('{"flags": {}}');
 
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('zenmanage_staging_v2'), equals('{"flags": {}}'));
+      expect(prefs.getString('zenmanage.v2.staging'), equals('{"flags": {}}'));
+
+      // Nothing is left under the key an older release used.
+      expect(prefs.getString('zenmanage_staging'), isNull);
+      expect(prefs.getString('zenmanage_staging_v2'), isNull);
+    });
+
+    test('never reads a key of an older release, whatever its namespace was called', () async {
+      SharedPreferencesStorePlatform.instance = _FakePreferencesStore();
+      // An older release with the namespaces `rules_v2` and `staging_v2` saved under these keys.
+      SharedPreferences.setMockInitialValues({
+        'zenmanage_rules_v2': '{"flags": {"old": true}}',
+        'zenmanage_staging_v2': '{"flags": {"old": true}}',
+      });
+
+      expect(await SharedPreferencesCache().getRules(), isNull);
+      expect(await SharedPreferencesCache(namespace: 'staging').getRules(), isNull);
     });
 
     test('two caches with different namespaces do not collide', () async {

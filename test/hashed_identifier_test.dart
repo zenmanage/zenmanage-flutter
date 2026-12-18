@@ -190,6 +190,23 @@ void main() {
       expect(matchesRule(rule, [Context.user(id: 'bob@example.com')]), isFalse);
     });
 
+    test('a digest is never read as a comma-separated list: the digests are separate entries', () {
+      // The API hashes each identifier it lists as a whole, so no entry holds two digests.
+      final joined = contextRule('in', [member('$userDigest,$aliceDigest')]);
+      expect(matchesRule(joined, [Context.user(id: 'user-123')]), isFalse);
+      expect(matchesRule(joined, [Context.user(id: 'alice@example.com')]), isFalse);
+
+      final negated = contextRule('notin', [member('$userDigest,$aliceDigest')]);
+      expect(matchesRule(negated, [Context.user(id: 'user-123')]), isTrue);
+    });
+
+    test('an identifier with a comma is hashed whole, as the API lists it', () {
+      final wholeDigest = const IdentifierMatching.sha256(salt: salt).listedForm('a,b')!;
+      final rule = contextRule('in', [member(wholeDigest)]);
+      expect(matchesRule(rule, [Context.user(id: 'a,b')]), isTrue);
+      expect(matchesRule(rule, [Context.user(id: 'a')]), isFalse);
+    });
+
     test('notin matches everyone outside the list', () {
       final rule = contextRule('notin', [member(userDigest), member(aliceDigest)]);
       expect(matchesRule(rule, [Context.user(id: 'alice@example.com')]), isFalse);
@@ -376,6 +393,65 @@ void main() {
     });
   });
 
+  group('the warning for a marker this release cannot use', () {
+    String file(Object? marker) => rulesFile(criteria: contextRule('equal', [member(userDigest)]), marker: marker);
+
+    late List<String> warnings;
+    late RuleEngine watching;
+
+    setUp(() {
+      warnings = <String>[];
+      watching = RuleEngine(onWarning: warnings.add);
+    });
+
+    void read(String json) => watching.evaluateFlag(
+          flagKey: 'flag',
+          rulesJson: json,
+          contexts: [Context.user(id: 'user-123')],
+        );
+
+    test('is logged once for a file, however many flags are read', () {
+      final json = file({'algorithm': 'sha3-256', 'salt': salt});
+      for (var i = 0; i < 5; i++) {
+        read(json);
+      }
+      watching.evaluateAllFlags(rulesJson: json, contexts: [Context.user(id: 'user-123')]);
+
+      expect(warnings, hasLength(1));
+      expect(warnings.single, contains('sha3-256'));
+    });
+
+    test('never includes the salt', () {
+      read(file({'algorithm': 'sha3-256', 'salt': salt}));
+      expect(warnings.single, isNot(contains(salt)));
+    });
+
+    test('is logged again for a marker that is unusable in another way', () {
+      // The same algorithm, a different problem: each file is reported.
+      read(file({'algorithm': 'sha256'}));
+      read(file({'algorithm': 'sha256', 'salt': ''}));
+      read(file({'algorithm': 'sha256', 'salt': 42}));
+
+      expect(warnings, hasLength(3));
+    });
+
+    test('is logged again when the marker is back after a usable file', () {
+      final unusable = file({'algorithm': 'sha512', 'salt': salt});
+      read(unusable);
+      read(file(sha256Marker));
+      read(unusable);
+
+      expect(warnings, hasLength(2));
+    });
+
+    test('is not logged for a usable marker or a file with no marker', () {
+      read(file(sha256Marker));
+      read(file(null));
+
+      expect(warnings, isEmpty);
+    });
+  });
+
   group('a file with no marker', () {
     test('compares raw identifiers, exactly as before', () {
       final rule = contextRule('equal', [member('user-123')]);
@@ -527,7 +603,7 @@ void main() {
       expect((await first.fork().withContext(Context.user(id: 'user-123')).single('flag')).value, true);
 
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getString('zenmanage_rules_v2');
+      final saved = prefs.getString('zenmanage.v2.rules');
       expect(saved, isNotNull);
       expect(jsonDecode(saved!)['identifier_hash'], sha256Marker);
 

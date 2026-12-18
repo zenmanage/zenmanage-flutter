@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A rules file whose marker names an algorithm this version doesn't know, or has no usable salt, can't be matched: no context or segment rule matches, `notequal` and `notin` included, and one warning is logged. Attribute rules, rollouts and each flag's own value still apply. Update the SDK to match it.
 
 ### Changed
-- `SharedPreferencesCache` saves the rules under `zenmanage_<namespace>_v2` (`zenmanage_rules_v2` by default) and no longer reads `zenmanage_<namespace>`. A rules file saved by this version can hold hashed identifiers, which an older version would compare with raw ones if it read the same key after a downgrade. The cost is one extra fetch after you upgrade; the old entry stays in the app's preferences and is not read. If you wrote your own `Cache`, it stores whatever the SDK gives it, so give it a new key or name in the same way.
+- `SharedPreferencesCache` saves the rules under `zenmanage.v2.<namespace>` (`zenmanage.v2.rules` by default) and no longer reads `zenmanage_<namespace>`. A rules file saved by this version can hold hashed identifiers, which an older version would compare with raw ones if it read the same key after a downgrade. The cost is one extra fetch after you upgrade; the old entry stays in the app's preferences and is not read. If you wrote your own `Cache`, it stores whatever the SDK gives it, so give it a new key or name in the same way.
 
 ## 2.1.2
 
