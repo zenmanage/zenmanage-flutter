@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- The SDK matches hashed identifiers. When the rules file has an `identifier_hash` marker, its context and segment rules list identifiers as the SHA-256 of `salt:identifier` (in UTF-8, as lowercase hex). The SDK hashes the identifier of the context you pass in the same way before it compares, so targeting works the same for every app. Rollout buckets still use the identifier as you gave it. A file without the marker is read as before. The SDK adds the `crypto` package for the hash.
+- A rules file whose marker names an algorithm this version doesn't know, or has no usable salt, can't be matched: no context or segment rule matches, `notequal` and `notin` included, and one warning is logged. Attribute rules, rollouts and each flag's own value still apply. Update the SDK to match it.
+
+### Changed
+- `SharedPreferencesCache` saves the rules under `zenmanage_<namespace>_v2` (`zenmanage_rules_v2` by default) and no longer reads `zenmanage_<namespace>`. A rules file saved by this version can hold hashed identifiers, which an older version would compare with raw ones if it read the same key after a downgrade. The cost is one extra fetch after you upgrade; the old entry stays in the app's preferences and is not read. If you wrote your own `Cache`, it stores whatever the SDK gives it, so give it a new key or name in the same way.
+
 ## 2.1.2
 
 Released on 2026-12-14.

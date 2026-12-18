@@ -185,23 +185,33 @@ void main() {
       );
     });
 
-    test('default namespace isolates rules under "zenmanage_rules"', () async {
+    test('default namespace saves rules under "zenmanage_rules_v2"', () async {
       SharedPreferencesStorePlatform.instance = _FakePreferencesStore();
       final cache = SharedPreferencesCache();
       await cache.setRules('{"flags": {}}');
       await cache.initialize();
 
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('zenmanage_rules'), equals('{"flags": {}}'));
+      expect(prefs.getString('zenmanage_rules_v2'), equals('{"flags": {}}'));
+      // The key of the releases before hashed identifiers is left alone.
+      expect(prefs.getString('zenmanage_rules'), isNull);
     });
 
-    test('custom namespace is prefixed with "zenmanage_"', () async {
+    test('does not read rules saved under the key of the releases before hashed identifiers', () async {
+      SharedPreferencesStorePlatform.instance = _FakePreferencesStore();
+      SharedPreferences.setMockInitialValues({'zenmanage_rules': '{"flags": {"old": true}}'});
+      final cache = SharedPreferencesCache();
+
+      expect(await cache.getRules(), isNull);
+    });
+
+    test('custom namespace is wrapped as "zenmanage_<namespace>_v2"', () async {
       SharedPreferencesStorePlatform.instance = _FakePreferencesStore();
       final cache = SharedPreferencesCache(namespace: 'staging');
       await cache.setRules('{"flags": {}}');
 
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('zenmanage_staging'), equals('{"flags": {}}'));
+      expect(prefs.getString('zenmanage_staging_v2'), equals('{"flags": {}}'));
     });
 
     test('two caches with different namespaces do not collide', () async {

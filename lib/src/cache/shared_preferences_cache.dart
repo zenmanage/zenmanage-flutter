@@ -12,9 +12,15 @@ import 'cache.dart';
 /// local storage for quick subsequent app launches.
 final class SharedPreferencesCache implements Cache {
   /// Creates a new SharedPreferencesCache
+  ///
+  /// Rules are saved under `zenmanage_<namespace>_v2` (`zenmanage_rules_v2` by
+  /// default). Releases before hashed identifiers saved them under
+  /// `zenmanage_<namespace>`, and this release doesn't read that key: a rules
+  /// file saved here can hold hashed identifiers, which an older release would
+  /// compare with raw ones if it read it after a downgrade.
   SharedPreferencesCache({
     String? namespace,
-  }) : _namespace = 'zenmanage_${namespace ?? 'rules'}';
+  }) : _namespace = 'zenmanage_${namespace ?? 'rules'}_v2';
 
   final String _namespace;
   SharedPreferences? _prefs;
