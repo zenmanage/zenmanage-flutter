@@ -6,13 +6,25 @@ import 'dart:developer' as developer;
 
 import 'context/context.dart';
 import 'flag/flag.dart';
+import 'identifier_matching.dart';
 
 /// Evaluates feature flag rules locally
 ///
 /// Rules are fetched from the API and cached. This engine evaluates them
 /// against the provided context for fast, sub-millisecond evaluation times.
 class RuleEngine {
+  /// Creates a rule engine. [onWarning] receives the warnings the engine has
+  /// for the rules it reads; it defaults to `dart:developer`'s log.
+  RuleEngine({void Function(String message)? onWarning})
+      : _onWarning = onWarning ?? _logWarning;
+
   static final List<int> _crc32Table = _createCrc32Table();
+
+  final void Function(String message) _onWarning;
+
+  /// The marker last warned about, so a rules file this release can't match is
+  /// reported once and not on every flag read.
+  String? _warnedMarker;
 
   /// The comparers this SDK can apply, without separators. Each can also be
   /// negated with a `not` prefix.
@@ -51,6 +63,7 @@ class RuleEngine {
       if (flagData == null) {
         return null;
       }
+      final identifiers = _identifierMatching(payload);
 
       final selected = _selectTargetAndRules(
         flagData,
@@ -61,6 +74,7 @@ class RuleEngine {
       final matched = _evaluateMatchingRule(
         selected.rules,
         contexts ?? const <Context>[],
+        identifiers,
       );
 
       final value = matched != null
@@ -99,6 +113,7 @@ class RuleEngine {
         return flags;
       }
 
+      final identifiers = _identifierMatching(payload);
       final normalized = _normalizeFlags(payload);
       for (final flagData in normalized) {
         final key = flagData['key'] as String?;
@@ -114,6 +129,7 @@ class RuleEngine {
         final matched = _evaluateMatchingRule(
           selected.rules,
           contexts ?? const <Context>[],
+          identifiers,
         );
         final resolved = matched != null
             ? _extractTypedValue(matched['value'])
@@ -136,6 +152,44 @@ class RuleEngine {
     }
 
     return flags;
+  }
+
+  /// The marker that comes with the flags of [payload]. It is read from the
+  /// same file the flags come from, never kept from another one.
+  IdentifierMatching _identifierMatching(Map<String, dynamic> payload) {
+    final identifiers = IdentifierMatching.fromPayload(payload);
+    if (identifiers.isUnmatchable) {
+      _warnUnmatchable(payload['identifier_hash']);
+    } else {
+      // A file that can be matched ends the report, so a later one that can't
+      // is reported again.
+      _warnedMarker = null;
+    }
+    return identifiers;
+  }
+
+  /// Warns that the rules list identifiers in a way this release can't match.
+  /// Said once for a marker, not on every evaluation.
+  void _warnUnmatchable(dynamic marker) {
+    // Compared as a whole, so two markers with the same algorithm and a
+    // different problem (no salt, an empty one) are each reported. The salt is
+    // public, but it is not written to a log.
+    final seen = jsonEncode(marker);
+    if (_warnedMarker == seen) {
+      return;
+    }
+    _warnedMarker = seen;
+
+    final algorithm = marker is Map ? marker['algorithm'] : null;
+    _onWarning(
+      'The rules hash identifiers in a way this SDK release cannot match '
+      '(algorithm: ${algorithm is String ? algorithm : 'none'}), so no context '
+      'or segment rule will match. Upgrade the zenmanage SDK.',
+    );
+  }
+
+  static void _logWarning(String message) {
+    developer.log(message, name: 'zenmanage.rule_engine', level: 900); // warning
   }
 
   Map<String, dynamic>? _decodePayload(String rulesJson) {
@@ -246,6 +300,7 @@ class RuleEngine {
   Map<String, dynamic>? _evaluateMatchingRule(
     List<Map<String, dynamic>> rules,
     List<Context> contexts,
+    IdentifierMatching identifiers,
   ) {
     if (rules.isEmpty) {
       return null;
@@ -255,7 +310,7 @@ class RuleEngine {
       ..sort((a, b) => (_toInt(a['position']) ?? 0).compareTo(_toInt(b['position']) ?? 0));
 
     for (final rule in sorted) {
-      if (_ruleMatches(rule, contexts)) {
+      if (_ruleMatches(rule, contexts, identifiers)) {
         return rule;
       }
     }
@@ -263,23 +318,31 @@ class RuleEngine {
     return null;
   }
 
-  bool _ruleMatches(Map<String, dynamic> rule, List<Context> contexts) {
+  bool _ruleMatches(
+    Map<String, dynamic> rule,
+    List<Context> contexts,
+    IdentifierMatching identifiers,
+  ) {
     final criteria = _asMap(rule['criteria']);
     if (criteria != null) {
-      return _conditionMatches(criteria, contexts);
+      return _conditionMatches(criteria, contexts, identifiers);
     }
 
     final clauses = rule['clauses'];
     if (clauses is List && clauses.isNotEmpty) {
       return clauses.whereType<Map>().every(
-            (c) => _conditionMatches(Map<String, dynamic>.from(c), contexts),
+            (c) => _conditionMatches(Map<String, dynamic>.from(c), contexts, identifiers),
           );
     }
 
     return true;
   }
 
-  bool _conditionMatches(Map<String, dynamic> condition, List<Context> contexts) {
+  bool _conditionMatches(
+    Map<String, dynamic> condition,
+    List<Context> contexts,
+    IdentifierMatching identifiers,
+  ) {
     // Supports both modern shape (selector/comparer/values) and legacy (attribute/operator/value).
     final selector = (condition['selector'] ?? condition['attribute'])?.toString();
     final subtype = (condition['selector_subtype'] ?? condition['selectorSubtype'])?.toString();
@@ -295,6 +358,21 @@ class RuleEngine {
       return false;
     }
 
+    final isIdentifierRule = selector == 'context' || selector == 'segment';
+
+    // The file lists identifiers in a way this release can't match. Checked
+    // before an empty segment and before any negation: the opposite of a rule
+    // that can't be applied would match everyone.
+    if (isIdentifierRule && identifiers.isUnmatchable) {
+      return false;
+    }
+
+    // A digest only says whether two identifiers are the same, so no other
+    // comparer means anything against a hashed list.
+    if (isIdentifierRule && !identifiers.isRaw && _membershipComparer(comparer) == null) {
+      return false;
+    }
+
     final values = _extractConditionValues(condition);
 
     // Checked first: an empty segment has no values, and still has everyone outside it.
@@ -303,7 +381,13 @@ class RuleEngine {
       if (matchesListed != null) {
         // A missing or unreadable member list isn't an empty segment: nothing matches it.
         return _isMemberList(condition, values) &&
-            _membershipMatches(values, contexts, matchesListed, (identifier, member) => identifier == member);
+            _membershipMatches(
+              values,
+              contexts,
+              matchesListed,
+              identifiers,
+              (identifier, member) => identifier == member,
+            );
       }
     }
 
@@ -320,7 +404,11 @@ class RuleEngine {
           values,
           contexts,
           matchesListed,
-          (identifier, target) => _evaluateOperator(operator, identifier, target),
+          identifiers,
+          // A digest holds no comma, so a hashed list is compared as it is.
+          identifiers.isRaw
+              ? (identifier, target) => _evaluateOperator(operator, identifier, target)
+              : (identifier, target) => identifier == target,
         );
       }
     }
@@ -464,10 +552,16 @@ class RuleEngine {
   /// contexts, `equal` and `in` match when any of them is listed, and `notequal` and
   /// `notin` only when none is. Contexts without an identifier don't count, and without an
   /// identified context nothing matches, negated or not.
+  ///
+  /// Whether a context has an identifier is decided on the raw one. [isSame] is
+  /// given the identifier in the form the file lists it in (see
+  /// [IdentifierMatching.listedForm]), so a hashed file is compared digest to
+  /// digest.
   bool _membershipMatches(
     List<_ConditionValue> targets,
     List<Context> contexts,
     bool matchesListed,
+    IdentifierMatching identifiers,
     bool Function(String identifier, String target) isSame,
   ) {
     final identified = contexts.where((context) => context.identifier.isNotEmpty);
@@ -475,11 +569,15 @@ class RuleEngine {
       return false;
     }
 
-    final isListed = identified.any(
-      (context) => targets.any(
-        (t) => (t.type == null || t.type == context.type) && isSame(context.identifier, t.identifier),
-      ),
-    );
+    final isListed = identified.any((context) {
+      final listed = identifiers.listedForm(context.identifier);
+      if (listed == null) {
+        return false;
+      }
+      return targets.any(
+        (t) => (t.type == null || t.type == context.type) && isSame(listed, t.identifier),
+      );
+    });
 
     return isListed == matchesListed;
   }
