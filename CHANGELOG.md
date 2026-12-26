@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 2.2.0
+
+Released on 2026-12-20.
+
 ### Added
 - The SDK matches hashed identifiers. When the rules file has an `identifier_hash` marker, its context and segment rules list identifiers as the SHA-256 of `salt:identifier` (in UTF-8, as lowercase hex). The SDK hashes the identifier of the context you pass in the same way before it compares, so targeting works the same for every app. Rollout buckets still use the identifier as you gave it. A file without the marker is read as before. The SDK adds the `crypto` package for the hash.
 - A rules file whose marker names an algorithm this version doesn't know, or has no usable salt, can't be matched: no context or segment rule matches, `notequal` and `notin` included, and one warning is logged. Attribute rules, rollouts and each flag's own value still apply. Update the SDK to match it.
