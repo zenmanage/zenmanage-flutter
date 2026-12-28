@@ -245,13 +245,13 @@ void main() {
       (tester) async {
     await withApi(() async {
       await showFailed(tester);
-      // A try of the old client is in progress.
+      // A try of the old client is in progress, and is going to work.
       final old = gate = Completer<void>();
+      status = 200;
       await pass(tester, const Duration(seconds: 31));
       expect(loads, 2);
 
       final other = gate = Completer<void>();
-      status = 200;
       await tester.pumpWidget(app(client()));
       expect(loads, 3);
       old.complete();
