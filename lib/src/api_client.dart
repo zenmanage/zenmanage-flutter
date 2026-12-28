@@ -9,6 +9,7 @@ import 'config/environment_token.dart';
 import 'context/context.dart';
 import 'exceptions/exceptions.dart';
 import 'logging/logger.dart';
+import 'logging/safe_logger.dart';
 import 'rules_body.dart';
 import 'version.dart';
 
@@ -28,7 +29,7 @@ class ApiClient {
         _apiEndpoint = apiEndpoint ?? 'https://api.zenmanage.com',
         _sdkVersion = sdkVersion ?? zenmanageSdkVersion,
         _clientAgent = clientAgent ?? 'zenmanage-flutter',
-        _logger = logger ?? const NullLogger();
+        _logger = SafeLogger(logger ?? const NullLogger());
 
   /// How many times a rules fetch is attempted before giving up. Shared with
   /// the other Zenmanage SDKs.
@@ -119,6 +120,8 @@ class ApiClient {
   Future<Map<String, dynamic>> _fetchRulesOnce({
     required void Function(int status) onMetadataStatus,
   }) async {
+    String? rulesAddress;
+    String? rulesPath;
     try {
       // Step 1: Get CDN URL from metadata endpoint
       final metadataUrl = Uri.parse('$_apiEndpoint/v1/flag-json');
@@ -162,7 +165,9 @@ class ApiClient {
       }
 
       // Step 2: Fetch rules from CDN
-      final cdnUrl = Uri.parse('$cdn$path');
+      rulesPath = path;
+      rulesAddress = '$cdn$path';
+      final cdnUrl = Uri.parse(rulesAddress);
       final rulesResponse = await http.get(
         cdnUrl,
         headers: {'Accept': 'application/json'},
@@ -195,11 +200,58 @@ class ApiClient {
       return {'rules': rulesResponse.body};
     } catch (e) {
       if (e is ApiException) rethrow;
-      throw ApiException(
-        'Failed to fetch rules: ${e.toString()}',
-        originalError: e,
-      );
+      throw _withoutAddress(e, rulesAddress, rulesPath);
     }
+  }
+
+  /// The exception for a request that failed with [error]. It names the host,
+  /// but not the address of the rules file.
+  ///
+  /// Whoever has that address can read the file, and an app can show the error
+  /// to its users or send it to a log. `package:http` adds the address to the
+  /// text of its exceptions, and a [FormatException] quotes what it read.
+  static ApiException _withoutAddress(
+    Object error,
+    String? rulesAddress,
+    String? rulesPath,
+  ) {
+    final rulesUrl = rulesAddress == null ? null : Uri.tryParse(rulesAddress);
+    final requestUrl = error is http.ClientException ? error.uri : null;
+    final host = (rulesUrl ?? requestUrl)?.host ?? '';
+
+    // The longest first, since it contains the others.
+    final secrets = [
+      rulesAddress,
+      rulesUrl?.toString(),
+      rulesPath,
+      rulesUrl?.path,
+    ].whereType<String>().where((text) => text.length > 1);
+    String clean(String text) => secrets.fold(
+          text,
+          (text, secret) => text.replaceAll(secret, '[address removed]'),
+        );
+
+    var reason = error is FormatException
+        ? 'FormatException: ${error.message}'
+        : error.toString();
+    if (requestUrl != null) reason = reason.replaceAll(', uri=$requestUrl', '');
+    reason = clean(reason);
+
+    // An app can print the original error too, so it must not have the address.
+    final hasAddress = error is FormatException ||
+        (error is http.ClientException && rulesAddress != null) ||
+        secrets.any(error.toString().contains);
+    return ApiException(
+      'Failed to fetch rules: $reason${host.isEmpty ? '' : ' (host: $host)'}',
+      originalError: !hasAddress
+          ? error
+          : error is FormatException
+              ? FormatException(clean(error.message))
+              : http.ClientException(
+                  error is http.ClientException ? clean(error.message) : reason,
+                  host.isEmpty ? null : Uri(scheme: rulesUrl?.scheme, host: host),
+                ),
+    );
   }
 
   /// Reports flag usage to the API (if enabled)

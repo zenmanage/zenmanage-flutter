@@ -227,7 +227,10 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final stored = prefs.getString(_prefsKey);
       expect(stored, isNotNull);
-      expect(jsonDecode(stored!), server.rules);
+      // The file as the server sent it, with the time it was asked for.
+      final saved = jsonDecode(stored!) as Map<String, dynamic>;
+      expect(saved.remove('zenmanage_asked_at'), isA<num>());
+      expect(saved, server.rules);
     });
 
     testWidgets('keeps the rules across a restart when the API is unreachable',

@@ -8,6 +8,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zenmanage/zenmanage.dart';
 
+import 'support/rules_fixtures.dart';
+
 /// Keeps the warnings and errors the SDK logs.
 class _RecordingLogger implements ZenmanageLogger {
   final List<(String, Map<String, Object?>?)> entries = [];
@@ -37,6 +39,14 @@ class _RecordingLogger implements ZenmanageLogger {
 /// A logger that fails, like one whose crash reporter isn't set up yet.
 class _BrokenLogger extends NullLogger {
   const _BrokenLogger();
+
+  @override
+  void debug(String message, [Map<String, Object?>? metadata]) =>
+      throw StateError('the logger is not ready');
+
+  @override
+  void info(String message, [Map<String, Object?>? metadata]) =>
+      throw StateError('the logger is not ready');
 
   @override
   void warn(String message, [Map<String, Object?>? metadata]) =>
@@ -306,11 +316,13 @@ void main() {
       if (failure == _Failure.refused) return;
 
       test('live values are served once the API is back', () async {
+        final clock = useTestClock();
         final sdk = build();
         expect(await sdk.flags().all(), isEmpty);
         await expectLater(sdk.flags().single('theme'), _notFound('theme'));
 
         server.failure = null;
+        clock.advance(const Duration(seconds: 31));
 
         expect(
           [for (final flag in await sdk.flags().all()) flag.key],
@@ -340,8 +352,8 @@ void main() {
       );
       expect((await sdk.flags().single('theme')).value, 'dark');
       await expectLater(sdk.initialize(), completes);
-      expect(server.rulesRequests, before + 3, reason: 'each call reloads');
-      expect(logger.failedLoads, isEmpty);
+      expect(server.rulesRequests, before + 1, reason: 'then they wait');
+      expect(logger.failedLoads, hasLength(1));
     });
 
     test('the saved ones', () async {
@@ -356,7 +368,7 @@ void main() {
       );
       expect((await sdk.flags().single('theme')).value, 'dark');
       await expectLater(sdk.initialize(), completes);
-      expect(logger.failedLoads, isEmpty);
+      expect(logger.failedLoads, hasLength(1));
     });
 
     test('a flag they do not have is still not found', () async {
@@ -395,12 +407,24 @@ void main() {
 
     expect(await sdk.flags().all(), isEmpty);
     await expectLater(sdk.flags().single('theme'), _notFound('theme'));
-    expect(logger.failedLoads, hasLength(2));
+    expect(logger.failedLoads, hasLength(1));
     await expectLater(
       sdk.initialize(),
       throwsA(isA<ConfigurationException>()),
     );
     expect(server.rulesRequests, 0);
+  });
+
+  test('a logger that throws does not cost rules that load', () async {
+    final sdk = Zenmanage(Config(
+      environmentToken: 'mob_test',
+      cache: NullCache(),
+      apiEndpoint: server.endpoint,
+      logger: const _BrokenLogger(),
+    ));
+
+    expect((await sdk.flags().single('theme')).value, 'dark');
+    expect(server.rulesRequests, 1);
   });
 
   test('a logger that throws does not make a flag read throw', () async {
@@ -418,8 +442,8 @@ void main() {
       (await sdk.flags().single('theme', defaultValue: 'light')).value,
       'light',
     );
-    // It isn't hidden: the call that is there to report failures throws it.
-    await expectLater(sdk.initialize(), throwsStateError);
+    // The call that is there to report failures says why the load failed.
+    await expectLater(sdk.initialize(), throwsA(isA<ApiException>()));
   });
 
   // The saved rules are only read when a load fails, so an unreadable cache
@@ -443,7 +467,7 @@ void main() {
           (await sdk.flags().single('theme', defaultValue: 'light')).value,
           'light',
         );
-        expect(logger.failedLoads, hasLength(3));
+        expect(logger.failedLoads, hasLength(1));
       });
 
       test('initialize() throws the transport error, not the cache error',

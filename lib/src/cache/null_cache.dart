@@ -6,7 +6,8 @@ import 'cache.dart';
 /// A cache implementation that doesn't cache anything
 ///
 /// Useful for testing or when caching is not desired.
-/// Every flag evaluation will require a fresh fetch from the API.
+/// The rules are still kept in memory for the cache TTL, so the API is asked for
+/// them each time the app starts.
 final class NullCache implements Cache {
   @override
   Future<bool> setRules(String rules) async => true;

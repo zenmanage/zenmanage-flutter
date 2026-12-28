@@ -1,10 +1,13 @@
 library;
 
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../context/context.dart';
 import '../exceptions/exceptions.dart';
 import '../flag/flag.dart';
+import '../flag/rule_store.dart';
 import '../zenmanage.dart';
 
 /// Provides a [Zenmanage] instance to the widget subtree.
@@ -41,8 +44,13 @@ class ZenmanageProvider extends InheritedWidget {
 /// starts: unless you pass an [errorBuilder], it shows [child] anyway, and
 /// every flag read falls back to the default you gave it (or to the saved or
 /// in-memory rules, when there are any). Use [onError] to find out about the
-/// failure without changing what is on screen. With an [errorBuilder], the
-/// error screen replaces [child], as before.
+/// failure without changing what is on screen.
+///
+/// With an [errorBuilder], the error screen replaces [child]. While it is shown,
+/// this widget tries again when the wait after the failed load is over: after 30
+/// seconds, or the cache TTL if that is shorter. It shows [child] once the rules
+/// are loaded, also when another call loaded them, such as
+/// [Zenmanage.initialize] from a Retry button on your error screen.
 class ZenmanageInitializer extends StatefulWidget {
   /// Creates a startup wrapper that initializes Zenmanage before rendering [child].
   const ZenmanageInitializer({
@@ -69,11 +77,15 @@ class ZenmanageInitializer extends StatefulWidget {
 
   /// Optional error UI when initialization fails.
   ///
-  /// It replaces [child]. Leave it out to show [child] after a failed load, so
-  /// the app runs on its flag defaults.
+  /// It replaces [child] until the rules are loaded. It stays while the widget
+  /// tries again, and is built again with the new error if that fails too. Leave
+  /// it out to show [child] after a failed load, so the app runs on its flag
+  /// defaults.
   final Widget Function(BuildContext, Object, StackTrace?)? errorBuilder;
 
-  /// Called once with the error when initialization fails.
+  /// Called once with the error when initialization fails. If a later try fails
+  /// too, it isn't called again. If [zenmanage] is replaced during the first
+  /// load, only the new client's failure counts.
   ///
   /// It runs whether or not you pass an [errorBuilder], and it doesn't change
   /// what is shown. Use it to log the failure or send it to your error
@@ -85,53 +97,141 @@ class ZenmanageInitializer extends StatefulWidget {
 }
 
 class _ZenmanageInitializerState extends State<ZenmanageInitializer> {
-  late Future<void> _initializationFuture;
+  bool _isLoading = true;
+
+  /// Why the last try failed, or null once the rules are loaded.
+  Object? _error;
+  StackTrace? _stackTrace;
+
+  /// Runs while the error screen is shown, except during a try.
+  Timer? _retryTimer;
+
+  /// Stands for the try in progress, if any. The result of an older one, for a
+  /// client that was replaced since, is ignored.
+  Object? _currentTry;
+
+  bool _hasReported = false;
+
+  /// The last [ZenmanageInitializer.onError]. A load can fail after this widget
+  /// has left the tree. That is still worth reporting, but `widget` must not be
+  /// read any more then.
+  void Function(Object error, StackTrace? stackTrace)? _onError;
+
+  /// The store that [_onRules] listens to while the error screen is shown.
+  RuleStore? _store;
+  late final void Function() _onRules = Zone.current.bindCallbackGuarded(_try);
 
   @override
   void initState() {
     super.initState();
-    _initializationFuture = widget.zenmanage.initialize(
-      contexts: widget.contexts,
-    );
-    // The load can fail after this widget has left the tree. The failure is
-    // still worth reporting then, but `widget` must not be read once the state
-    // is disposed, so keep the callback from now to fall back on.
-    final startedWith = widget.onError;
-    _initializationFuture.then<void>(
-      (_) {},
-      onError: (Object error, StackTrace stackTrace) {
-        (mounted ? widget.onError : startedWith)?.call(error, stackTrace);
+    _onError = widget.onError;
+    unawaited(_try());
+  }
+
+  @override
+  void didUpdateWidget(covariant ZenmanageInitializer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _onError = widget.onError;
+    final isWaiting =
+        _isLoading || (_error != null && widget.errorBuilder != null);
+    if (isWaiting && oldWidget.zenmanage != widget.zenmanage) {
+      // The load, or the wait and the error, were those of the other client.
+      unawaited(_try());
+    } else if ((oldWidget.errorBuilder == null) !=
+        (widget.errorBuilder == null)) {
+      _scheduleRetry();
+    }
+  }
+
+  @override
+  void dispose() {
+    _stopWaiting();
+    super.dispose();
+  }
+
+  /// Shows the outcome of a try, unless the widget is gone.
+  void _finish([Object? error, StackTrace? stackTrace]) {
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+      _error = error;
+      _stackTrace = stackTrace;
+    });
+    _scheduleRetry();
+  }
+
+  /// Tries again when the wait is over, if the error screen is shown.
+  void _scheduleRetry() {
+    _stopWaiting();
+    if (_error == null || widget.errorBuilder == null) return;
+    if (_currentTry != null) return;
+
+    // A subclass or a mock may have none.
+    final store = _store = ruleStores[widget.zenmanage];
+    store?.addListener(_onRules);
+
+    final failedLoads = store?.failedLoads;
+    final waitLeft = store?.waitLeft ?? Duration.zero;
+    _retryTimer = Timer(
+      waitLeft > Duration.zero ? waitLeft : RuleStore.longestWait,
+      () {
+        // A flag read somewhere else can have tried and failed since. Then there
+        // is a new wait.
+        store != null &&
+                store.failedLoads != failedLoads &&
+                store.waitLeft > Duration.zero
+            ? _scheduleRetry()
+            : _try();
       },
     );
   }
 
+  void _stopWaiting() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _store?.removeListener(_onRules);
+    _store = null;
+  }
+
+  Future<void> _try() async {
+    _stopWaiting();
+    final thisTry = _currentTry = Object();
+    Object? failure;
+    StackTrace? trace;
+    try {
+      await widget.zenmanage.initialize(contexts: widget.contexts);
+    } catch (error, stackTrace) {
+      failure = error;
+      trace = stackTrace;
+    }
+
+    if (!identical(_currentTry, thisTry)) return;
+    _currentTry = null;
+    // First, because the callback may throw.
+    _finish(failure, trace);
+    if (failure != null && !_hasReported) {
+      _hasReported = true;
+      _onError?.call(failure, trace);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<void>(
-      future: _initializationFuture,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          if (widget.errorBuilder != null) {
-            return widget.errorBuilder!(
-              context,
-              snapshot.error!,
-              snapshot.stackTrace,
-            );
-          }
-          // No error screen was asked for, so fall through to the app. Flag
-          // reads use their defaults while the rules can't be loaded.
-        } else if (snapshot.connectionState != ConnectionState.done) {
-          if (widget.loadingBuilder != null) {
-            return widget.loadingBuilder!(context);
-          }
-          return const SizedBox.shrink();
-        }
+    if (_isLoading) {
+      return widget.loadingBuilder?.call(context) ?? const SizedBox.shrink();
+    }
 
-        return ZenmanageProvider(
-          zenmanage: widget.zenmanage,
-          child: widget.child,
-        );
-      },
+    final error = _error;
+    final errorBuilder = widget.errorBuilder;
+    if (error != null && errorBuilder != null) {
+      return errorBuilder(context, error, _stackTrace);
+    }
+
+    // Without an error screen, the app is shown after a failed load too. Flag
+    // reads use their defaults then, and load the rules again by themselves.
+    return ZenmanageProvider(
+      zenmanage: widget.zenmanage,
+      child: widget.child,
     );
   }
 }

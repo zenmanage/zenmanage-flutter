@@ -126,7 +126,13 @@ ZenmanageInitializer(
 
 To show your own screen instead of `child` after a failed load, pass
 `errorBuilder`. It replaces `child`, so use it only when the app can't run
-without the rules.
+without the rules. While it is shown, `ZenmanageInitializer` tries again after 30
+seconds, or after the cache TTL if that is shorter, and shows `child` once the
+rules are loaded. For a Retry button, call `zenmanage.initialize()` and handle
+the `ApiException` it can throw. If it works, `child` appears by itself.
+
+If you replace `zenmanage` during the first load or while the error screen is
+shown, the new client is loaded at once and the old one's result is ignored.
 
 ## Common Use Cases
 
@@ -284,7 +290,7 @@ final zenmanage = Zenmanage(
 
 ### No Cache
 
-Always fresh from API (not recommended for production):
+Nothing is saved, so the rules are loaded each time the app starts. They stay in memory for the cache TTL:
 
 ```dart
 final zenmanage = Zenmanage(
@@ -294,6 +300,40 @@ final zenmanage = Zenmanage(
       .build(),
 );
 ```
+
+### Your Own Cache
+
+`withCache()` takes any class that implements `Cache`. `setRules()` gets the rules file as the API sent it, with one more field, `zenmanage_asked_at`: when the API was asked for it, in Unix seconds. Store the text as it is. An entry without that field is fine too.
+
+A cache that throws, returns `false` from `setRules()`, or takes longer than 10 seconds doesn't break a flag read. The rules stay in memory and the SDK logs a warning. If the call that took too long ends later, the SDK makes sure the cache has the current rules, or none after `clearCache()`.
+
+## Loading the Rules
+
+The first flag read loads the rules, and the first one after the cache TTL loads them again. The TTL is an hour unless you set it with `withCacheTtl()`. It goes on while the phone sleeps. With a TTL of 0, every read loads the rules.
+
+The read that starts a load waits until the new rules are there and saved. There is never more than one load at a time:
+
+* When there are no rules yet, all other reads wait for the same load.
+* During a reload, all other reads use the old rules at once.
+
+Every manager from `flags()` or `fork()` shares the rules, so one load serves them all.
+
+### When the API Can't Be Reached
+
+* Flags keep the values they had. If there are no rules yet, you get your defaults. See [Error Handling](#error-handling).
+* After a failed load, no flag read asks the API again for 30 seconds, or for the cache TTL if that is shorter. The first read after that tries again and waits for the result. If the API accepts connections but never answers, that takes about 30 seconds: 3 attempts of 10 seconds.
+* `initialize()` doesn't wait those 30 seconds when there are no rules at all, so you can call it from a Retry button. When there are rules, it returns without a request.
+* An app that starts without a connection uses the rules it last saved, however old they are. The API is still asked first. This needs `SharedPreferencesCache`: the default `InMemoryCache` is empty after a restart.
+
+### Clearing the Rules
+
+`clearCache()` removes the rules from memory and from the cache, and ends the wait after a failed load. The next read asks the API. If a load is in progress when you call it, the rules that arrive from the API after the call are used and saved.
+
+### More Than One Isolate or Process
+
+Each isolate or process has its own rules in memory. When several of them use the same cache, a slow load in one doesn't put older rules back over newer ones that another has saved. The SDK checks just before it saves, without a lock, so two that save at the same moment can still end with the older rules until the next load.
+
+With `SharedPreferencesCache` that check only sees what the same isolate saved. The `shared_preferences` plugin reads the device's storage once for each isolate, so there the last one to save wins. The time that is saved with the rules still tells later loads how old they are.
 
 ## Configuration
 
@@ -379,7 +419,7 @@ try {
 }
 ```
 
-`statusCode` is `null` when there was no response, such as a timeout or no network. With `ZenmanageInitializer`, `onError` and `errorBuilder` get the same error. A [logger](#logging) is told about every failed load, also one that a flag read started.
+`statusCode` is `null` when there was no response, such as a timeout or no network. The message can name the host of the request, but never the address of the rules file, since whoever has that can read it. With `ZenmanageInitializer`, `onError` and `errorBuilder` get the same error. A [logger](#logging) gets one warning for every failed load, also one that a flag read started.
 
 The SDK's exceptions all extend `ZenmanageException`:
 
@@ -388,7 +428,7 @@ The SDK's exceptions all extend `ZenmanageException`:
 | `ConfigurationException` | `ConfigBuilder.build()`, or `initialize()` if you build a `Config` without it | The environment token is missing, or isn't a mobile or client key |
 | `ApiException` | `initialize()`, `FlagManager.prefetch()` | The rules can't be loaded, and there are none from an earlier load |
 | `FlagNotFoundException` | `single()` without a `defaultValue` | The flag isn't in the rules, or there are no rules |
-| `CacheException` | `SharedPreferencesCache.initialize()`, `clearCache()` | The device's storage can't be used |
+| `CacheException` | `SharedPreferencesCache.initialize()`, `clearCache()` | The device's storage can't be used, or `clearCache()` took longer than 10 seconds |
 
 ## Logging
 
@@ -420,6 +460,10 @@ final config = ConfigBuilder.create()
     .withLogger(AppLogger())
     .build();
 ```
+
+Each failed load logs one warning, however many reads it serves: `Failed to load rules, falling back to defaults` or `Failed to load rules, keeping the old rules`. The metadata has the error and its HTTP status. Each attempt also logs `Failed to fetch rules`. A logger that throws doesn't break a flag read.
+
+A cache or logger that reads a flag while the rules are being loaded gets the old rules, or your default, because the load can't go on until it returns.
 
 ## Testing
 
@@ -490,7 +534,7 @@ class Zenmanage {
   Future<void> initialize({List<Context>? contexts}); // Async startup prefetch
   FlagManager flags(); // A new flag manager (own context) on every call
   String get cacheBackendName; // Get current cache backend name
-  Future<void> clearCache(); // Clear all cached rules
+  Future<void> clearCache(); // Clear all rules, in memory and saved
 }
 ```
 
@@ -618,7 +662,7 @@ Ensure you're using a mobile token that starts with `mob_` (or a client token th
 
 Check that the flag key matches exactly (case-sensitive). Use `singleOrDefault` or `catchError` for optional flags.
 
-You also get this error when the rules couldn't be loaded, for example without a network. Call `initialize()` to see why: it throws the `ApiException`. See [Error Handling](#error-handling).
+You also get this error when the rules couldn't be loaded, for example without a network. Call `initialize()` to see why: it tries again, and throws the `ApiException` if that fails. See [Error Handling](#error-handling).
 
 ### No cache persisting
 
