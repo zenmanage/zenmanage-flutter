@@ -81,16 +81,37 @@ void main() {
     await tester.pump();
   }
 
+  /// Shows a new client whose first load has just failed.
+  Future<Zenmanage> showFailed(
+    WidgetTester tester, {
+    int ttl = 3600,
+    bool hasErrorScreen = true,
+  }) async {
+    final zenmanage = client(ttl: ttl);
+    await tester.pumpWidget(app(zenmanage, hasErrorScreen: hasErrorScreen));
+    await pass(tester, Duration.zero);
+    expect(loads, 1);
+    return zenmanage;
+  }
+
+  /// Takes the widget off the screen, and lets its timer run if there is one.
+  Future<void> remove(WidgetTester tester, {required int loadsMade}) async {
+    await tester.pumpWidget(const SizedBox());
+    gate?.complete();
+    await pass(tester, const Duration(minutes: 5));
+    expect(tester.takeException(), isNull);
+    expect(loads, loadsMade);
+    expect(errors, hasLength(1));
+  }
+
   final errorScreen = find.textContaining('error:');
 
   for (final (ttl, before) in [(3600, 29), (10, 9), (0, 29)]) {
     testWidgets('tries again when the wait is over, with a TTL of $ttl s',
         (tester) async {
       await withApi(() async {
-        await tester.pumpWidget(app(client(ttl: ttl)));
-        await pass(tester, Duration.zero);
+        await showFailed(tester, ttl: ttl);
         expect(errorScreen, findsOneWidget);
-        expect(loads, 1);
 
         await pass(tester, Duration(seconds: before));
         expect(loads, 1);
@@ -114,8 +135,7 @@ void main() {
   testWidgets('keeps the error screen while it tries, and shows the new error',
       (tester) async {
     await withApi(() async {
-      await tester.pumpWidget(app(client()));
-      await pass(tester, Duration.zero);
+      await showFailed(tester);
       final loadingBefore = loadingBuilds;
       expect(find.textContaining('401'), findsOneWidget);
 
@@ -135,9 +155,7 @@ void main() {
 
   testWidgets('without an errorBuilder there is no timer', (tester) async {
     await withApi(() async {
-      final zenmanage = client();
-      await tester.pumpWidget(app(zenmanage, hasErrorScreen: false));
-      await pass(tester, Duration.zero);
+      final zenmanage = await showFailed(tester, hasErrorScreen: false);
       expect(find.text('app'), findsOneWidget);
 
       status = 200;
@@ -151,33 +169,23 @@ void main() {
   testWidgets('leaves no timer behind when it is disposed during the wait',
       (tester) async {
     await withApi(() async {
-      await tester.pumpWidget(app(client()));
-      await pass(tester, Duration.zero);
+      await showFailed(tester);
       expect(errorScreen, findsOneWidget);
 
-      await tester.pumpWidget(const SizedBox());
-      await pass(tester, const Duration(minutes: 5));
-      expect(loads, 1);
+      await remove(tester, loadsMade: 1);
     });
   });
 
   for (final (outcome, late) in [('works', 200), ('fails', 401)]) {
     testWidgets('can be disposed during a try that $outcome', (tester) async {
       await withApi(() async {
-        await tester.pumpWidget(app(client()));
-        await pass(tester, Duration.zero);
+        await showFailed(tester);
         gate = Completer<void>();
         status = late;
         await pass(tester, const Duration(seconds: 31));
         expect(loads, 2);
 
-        await tester.pumpWidget(const SizedBox());
-        gate!.complete();
-        await pass(tester, const Duration(minutes: 5));
-
-        expect(tester.takeException(), isNull);
-        expect(loads, 2);
-        expect(errors, hasLength(1));
+        await remove(tester, loadsMade: 2);
       });
     });
   }
@@ -186,22 +194,14 @@ void main() {
     await withApi(() async {
       gate = Completer<void>();
       await tester.pumpWidget(app(client()));
-      await tester.pumpWidget(const SizedBox());
-      gate!.complete();
-      await pass(tester, const Duration(minutes: 5));
-
-      expect(tester.takeException(), isNull);
-      expect(loads, 1);
-      expect(errors, hasLength(1));
+      await remove(tester, loadsMade: 1);
     });
   });
 
   testWidgets('shows the app at once when another call loads the rules',
       (tester) async {
     await withApi(() async {
-      final zenmanage = client();
-      await tester.pumpWidget(app(zenmanage));
-      await pass(tester, Duration.zero);
+      final zenmanage = await showFailed(tester);
 
       // A Retry button.
       status = 200;
@@ -215,8 +215,7 @@ void main() {
 
   testWidgets('waits again when another call failed meanwhile', (tester) async {
     await withApi(() async {
-      final zenmanage = client();
-      await tester.pumpWidget(app(zenmanage));
+      final zenmanage = await showFailed(tester);
       await pass(tester, const Duration(seconds: 20));
       await expectLater(zenmanage.initialize(), throwsA(isA<ApiException>()));
       expect(loads, 2);
@@ -231,9 +230,7 @@ void main() {
   testWidgets('starts and stops trying when the error screen comes and goes',
       (tester) async {
     await withApi(() async {
-      final zenmanage = client();
-      await tester.pumpWidget(app(zenmanage));
-      await pass(tester, Duration.zero);
+      final zenmanage = await showFailed(tester);
       await tester.pumpWidget(app(zenmanage, hasErrorScreen: false));
       await pass(tester, const Duration(minutes: 1));
       expect(loads, 1);
@@ -241,6 +238,30 @@ void main() {
       await tester.pumpWidget(app(zenmanage));
       await pass(tester, const Duration(seconds: 31));
       expect(loads, 2);
+    });
+  });
+
+  testWidgets('tries a client that replaces the failed one at once',
+      (tester) async {
+    await withApi(() async {
+      await showFailed(tester);
+      // A try of the old client is in progress.
+      final old = gate = Completer<void>();
+      await pass(tester, const Duration(seconds: 31));
+      expect(loads, 2);
+
+      final other = gate = Completer<void>();
+      status = 200;
+      await tester.pumpWidget(app(client()));
+      expect(loads, 3);
+      old.complete();
+      await pass(tester, Duration.zero);
+      expect(errorScreen, findsOneWidget);
+
+      other.complete();
+      await pass(tester, Duration.zero);
+      expect(find.text('app'), findsOneWidget);
+      expect(errors, hasLength(1));
     });
   });
 

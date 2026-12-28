@@ -230,6 +230,28 @@ void main() {
     });
   });
 
+  test(
+      'rules that were replaced stay so when the clock was set back and '
+      'saving fails', () async {
+    final cache = TestCache();
+    final manager = managerOf(api, cache: cache, ttl: 60, logger: logger);
+    await manager.prefetch();
+
+    clock.wallTime -= const Duration(hours: 1).inMilliseconds;
+    cache.onSet = (_) async => false;
+    for (final version in ['v2', 'v3']) {
+      api.succeed(version);
+      expect(await versionOf(manager), version);
+      clock.advance(const Duration(seconds: 61));
+    }
+
+    // The saved v1 is no longer from the future, and its time is the latest.
+    clock.advance(const Duration(minutes: 59));
+    expect(cache.content.$1, 'v1');
+    api.fail();
+    expect(await versionOf(manager), 'v3');
+  });
+
   group('clearCache()', () {
     late TestCache cache;
     late FlagManager manager;
@@ -238,6 +260,17 @@ void main() {
       cache = TestCache();
       manager = managerOf(api, cache: cache, logger: logger);
     });
+
+    /// Clears the rules while the reload of them waits for the API.
+    Future<(Completer<String>, Future<String>)> clearDuringReload() async {
+      await manager.prefetch();
+      clock.advance(const Duration(hours: 2));
+      final load = api.hold();
+      final read = versionOf(manager);
+      await manager.clearCache();
+      expect(cache.saved, isNull);
+      return (load, read);
+    }
 
     test('ends the wait', () async {
       api.fail();
@@ -250,13 +283,7 @@ void main() {
     });
 
     test('during a load keeps only what the API sends after it', () async {
-      await manager.prefetch();
-      clock.advance(const Duration(hours: 2));
-      final load = api.hold();
-      final read = versionOf(manager);
-
-      await manager.clearCache();
-      expect(cache.saved, isNull);
+      final (load, read) = await clearDuringReload();
       load.complete(rulesFile('v2'));
 
       expect(await read, 'v2');
@@ -266,12 +293,7 @@ void main() {
     });
 
     test('during a load that fails brings nothing back', () async {
-      await manager.prefetch();
-      clock.advance(const Duration(hours: 2));
-      final load = api.hold();
-      final read = versionOf(manager);
-
-      await manager.clearCache();
+      final (load, read) = await clearDuringReload();
       load.completeError(ApiException('down'));
 
       expect(await read, 'default');

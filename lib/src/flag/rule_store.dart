@@ -86,6 +86,11 @@ class RuleStore {
   int _clearing = 0;
   _Signal? _cleared;
 
+  /// The times of rules that this store replaced with ones that seem older,
+  /// because the clock was set back. The cache can still have them, when it
+  /// failed to save what replaced them.
+  final Set<int> _replacedTimes = {};
+
   /// How often [clear] was called.
   int _clears = 0;
 
@@ -254,9 +259,13 @@ class RuleStore {
 
       if (!_isCurrent(load)) return;
       final replaced = _state.rules;
+      final replacedTime = replaced?.askedAt;
+      if (replacedTime != null && replaced!.isNewerThan(rules)) {
+        _replacedTimes.add(replacedTime);
+      }
       final clears = _clears;
       _settle(load, rules, goodFor: _lifetime);
-      await _save(load, rules, replaced: replaced, clears: clears);
+      await _save(load, rules, clears: clears);
     } catch (error, stackTrace) {
       // What can go wrong is handled further down. This is for the rest.
       load.error ??= error;
@@ -293,8 +302,7 @@ class RuleStore {
     load.error = error;
     load.stackTrace = stackTrace;
     final inMemory = _state.rules;
-    final rules =
-        saved != null && saved.isNewerThan(inMemory) ? saved : inMemory;
+    final rules = saved != null && _isNewer(saved, inMemory) ? saved : inMemory;
     _failedLoads++;
     _settle(load, rules, goodFor: _failedLoadWait);
 
@@ -322,23 +330,21 @@ class RuleStore {
     }
   }
 
+  /// Whether something else that uses this cache asked for the [saved] rules
+  /// later. Rules that this store has replaced are not such rules, even if the
+  /// clock was set back since.
+  bool _isNewer(_Rules saved, _Rules? inMemory) =>
+      saved.isNewerThan(inMemory) && !_replacedTimes.contains(saved.askedAt);
+
   /// Saves rules that were just loaded. If that fails, they stay in memory.
-  Future<void> _save(
-    _Load load,
-    _Rules rules, {
-    required _Rules? replaced,
-    required int clears,
-  }) async {
+  Future<void> _save(_Load load, _Rules rules, {required int clears}) async {
     bool isUnwanted() => !_isCurrent(load) || clears != _clears;
 
     // Something else that uses this cache can have asked later, and saved its
-    // rules already. Those stay, and are used here too. The rules that this load
-    // replaces are not such rules, even if the clock was set back since.
+    // rules already. Those stay, and are used here too.
     final saved = await _readCache(load);
     if (isUnwanted()) return;
-    if (saved != null &&
-        saved.isNewerThan(rules) &&
-        saved.askedAt != replaced?.askedAt) {
+    if (saved != null && _isNewer(saved, rules)) {
       final age = math.max(0, _clock.wallTime - (saved.askedAt ?? 0));
       _settle(load, saved, goodFor: math.max(0, _lifetime - age));
       return;
@@ -419,6 +425,7 @@ class RuleStore {
   /// used and saved. Those it already had are not.
   Future<void> clear() async {
     _clears++;
+    _replacedTimes.clear();
     _state = _RulesState(null, goodFor: 0, clock: _clock);
 
     if (_clearing++ == 0) _cleared = _Signal();

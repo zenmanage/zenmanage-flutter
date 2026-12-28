@@ -104,7 +104,10 @@ class _ZenmanageInitializerState extends State<ZenmanageInitializer> {
 
   /// Runs while the error screen is shown, except during a try.
   Timer? _retryTimer;
-  bool _isRetrying = false;
+
+  /// Stands for the try in progress, if any. The result of an older one, for a
+  /// client that was replaced since, is ignored.
+  Object? _currentTry;
 
   /// The store that [_onRules] listens to while the error screen is shown.
   RuleStore? _store;
@@ -131,8 +134,13 @@ class _ZenmanageInitializerState extends State<ZenmanageInitializer> {
   @override
   void didUpdateWidget(covariant ZenmanageInitializer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.zenmanage != widget.zenmanage ||
-        (oldWidget.errorBuilder == null) != (widget.errorBuilder == null)) {
+    if (_error != null &&
+        widget.errorBuilder != null &&
+        oldWidget.zenmanage != widget.zenmanage) {
+      // The wait and the error were those of the other client.
+      _retry();
+    } else if ((oldWidget.errorBuilder == null) !=
+        (widget.errorBuilder == null)) {
       _scheduleRetry();
     }
   }
@@ -157,7 +165,8 @@ class _ZenmanageInitializerState extends State<ZenmanageInitializer> {
   /// Tries again when the wait is over, if the error screen is shown.
   void _scheduleRetry() {
     _stopWaiting();
-    if (_error == null || widget.errorBuilder == null || _isRetrying) return;
+    if (_error == null || widget.errorBuilder == null) return;
+    if (_currentTry != null) return;
 
     // A subclass or a mock may have none.
     final store = _store = ruleStores[widget.zenmanage];
@@ -188,15 +197,19 @@ class _ZenmanageInitializerState extends State<ZenmanageInitializer> {
 
   Future<void> _retry() async {
     _stopWaiting();
-    _isRetrying = true;
+    final thisTry = _currentTry = Object();
+    Object? failure;
+    StackTrace? trace;
     try {
       await widget.zenmanage.initialize(contexts: widget.contexts);
-      _isRetrying = false;
-      _finish();
     } catch (error, stackTrace) {
-      _isRetrying = false;
-      _finish(error, stackTrace);
+      failure = error;
+      trace = stackTrace;
     }
+
+    if (!identical(_currentTry, thisTry)) return;
+    _currentTry = null;
+    _finish(failure, trace);
   }
 
   @override
