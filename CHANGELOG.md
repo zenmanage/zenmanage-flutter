@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 3.0.0
+
+Released on 2026-12-28.
+
 ### Changed
 - **Breaking:** `single()` and `all()` no longer throw an `ApiException` when the rules can't be loaded and there are none from an earlier load, in memory or saved.
   - `single()` without a `defaultValue` now throws `FlagNotFoundException`, the same as for a flag that doesn't exist. With a `defaultValue` it still returns that value.
