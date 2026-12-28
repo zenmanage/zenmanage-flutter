@@ -249,8 +249,9 @@ class FlagManager {
 
   /// The rules to evaluate a flag with, or null if there are none to serve.
   ///
-  /// A read never throws because of a failed load. [_getRulesJson] has logged
-  /// why it failed.
+  /// A read never throws because of a failed load, whatever the error: one that
+  /// comes from the app's own [Cache] or logger must not break a flag read
+  /// either. [_getRulesJson] has logged the error, and [prefetch] throws it.
   Future<String?> _rulesForRead(List<Context> contexts) async {
     try {
       return await _getRulesJson(contexts);

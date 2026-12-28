@@ -34,6 +34,15 @@ class _RecordingLogger implements ZenmanageLogger {
       entries.add((message, metadata));
 }
 
+/// A logger that fails, like one whose crash reporter isn't set up yet.
+class _BrokenLogger extends NullLogger {
+  const _BrokenLogger();
+
+  @override
+  void warn(String message, [Map<String, Object?>? metadata]) =>
+      throw StateError('the logger is not ready');
+}
+
 /// A cache whose storage is broken.
 class _BrokenCache implements Cache {
   _BrokenCache(this._error);
@@ -394,6 +403,25 @@ void main() {
     expect(server.rulesRequests, 0);
   });
 
+  test('a logger that throws does not make a flag read throw', () async {
+    server.failure = _Failure.unauthorized;
+    final sdk = Zenmanage(Config(
+      environmentToken: 'mob_test',
+      cache: NullCache(),
+      apiEndpoint: server.endpoint,
+      logger: const _BrokenLogger(),
+    ));
+
+    expect(await sdk.flags().all(), isEmpty);
+    await expectLater(sdk.flags().single('theme'), _notFound('theme'));
+    expect(
+      (await sdk.flags().single('theme', defaultValue: 'light')).value,
+      'light',
+    );
+    // It isn't hidden: the call that is there to report failures throws it.
+    await expectLater(sdk.initialize(), throwsStateError);
+  });
+
   // The saved rules are only read when a load fails, so an unreadable cache
   // must not hide that failure, or the rules there are.
   for (final (name, error) in [
@@ -444,44 +472,57 @@ void main() {
   group('usage reports after a failed load:', () {
     setUp(() => server.failure = _Failure.unauthorized);
 
-    Future<List<String?>> reportedDefaults(
+    /// Checks which defaults [read] reports.
+    Future<void> expectReported(
+      List<String> defaults,
       Future<Object?> Function(FlagManager) read,
     ) async {
+      const last = '{"last":true}';
+      final sdk = build(usageReporting: true);
       try {
-        await read(build(usageReporting: true).flags());
+        await read(sdk.flags());
       } on ZenmanageException {
         // Only the reports matter here.
       }
-      // Reports are sent in the background.
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      return [
-        for (final request in server.usageReports)
-          request.headers.value('X-ZEN-DEFAULT-VALUE'),
-      ];
+      // Reports are sent in the background. This read always sends one, after
+      // those of the read above, so wait for it instead of for some time.
+      await sdk.flags().single('last', defaultValue: true);
+
+      List<String?> reported() => [
+            for (final request in server.usageReports)
+              request.headers.value('X-ZEN-DEFAULT-VALUE'),
+          ];
+      final waited = Stopwatch()..start();
+      while (waited.elapsed < const Duration(seconds: 10) &&
+          !(reported().contains(last) && reported().length > defaults.length)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      expect(reported(), unorderedEquals([...defaults, last]));
     }
 
     test('single() with a default reports the default', () async {
-      expect(
-        await reportedDefaults((f) => f.single('theme', defaultValue: '')),
+      await expectReported(
         ['{"theme":""}'],
+        (flags) => flags.single('theme', defaultValue: ''),
       );
     });
 
     test('single() without a default reports nothing', () async {
-      expect(await reportedDefaults((f) => f.single('theme')), isEmpty);
+      await expectReported([], (flags) => flags.single('theme'));
     });
 
     test('singleOrDefault() reports nothing', () async {
       final fallback = Flag(key: 'theme', value: 'light', type: 'string');
 
-      expect(
-        await reportedDefaults((f) => f.singleOrDefault('theme', fallback)),
-        isEmpty,
+      await expectReported(
+        [],
+        (flags) => flags.singleOrDefault('theme', fallback),
       );
     });
 
     test('all() reports nothing', () async {
-      expect(await reportedDefaults((f) => f.all()), isEmpty);
+      await expectReported([], (flags) => flags.all());
     });
   });
 }
