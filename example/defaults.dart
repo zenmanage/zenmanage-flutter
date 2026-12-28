@@ -93,12 +93,19 @@ Future<void> main() async {
     // Example 6: Batch flag retrieval with fallback
     print('6. Batch Retrieval with Fallback\n');
 
+    // all() doesn't throw when the rules can't be loaded: it returns an empty
+    // list. initialize() is the call that says why.
     try {
-      final allFlags = await zenmanage.flags().all();
+      await zenmanage.initialize();
+    } on ApiException catch (e) {
+      print('   Failed to load the rules: ${e.message}');
+    }
+
+    final allFlags = await zenmanage.flags().all();
+    if (allFlags.isNotEmpty) {
       print('   Retrieved ${allFlags.length} flags');
-    } catch (e) {
-      print('   Failed to retrieve flags: $e');
-      print('   Using local defaults\n');
+    } else {
+      print('   No flags to show, using local defaults\n');
 
       final defaults = [
         Flag(key: 'feature-a', value: false, type: 'boolean'),

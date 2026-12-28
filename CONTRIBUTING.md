@@ -104,8 +104,8 @@ Example doc comment:
 /// Evaluates a single flag by key
 ///
 /// Fetches rules from the API if not cached, then evaluates locally.
-/// Throws [FlagNotFoundException] if the flag doesn't exist.
-/// Throws [ApiException] if the API request fails and no cached rules exist.
+/// Without a [defaultValue], throws [FlagNotFoundException] if the flag doesn't
+/// exist or the rules can't be loaded.
 ///
 /// Example:
 /// ```dart

@@ -376,20 +376,25 @@ void main() {
         (tester) async {
       final zenmanage = _FakeZenmanage(rulesJson: '', shouldFail: true);
       final errors = <Object>[];
+      final shown = <Object>[];
 
       await tester.pumpWidget(
         MaterialApp(
           home: ZenmanageInitializer(
             zenmanage: zenmanage,
             onError: (error, _) => errors.add(error),
-            errorBuilder: (_, error, __) => const Text('error screen'),
+            errorBuilder: (_, error, __) {
+              shown.add(error);
+              return const Text('error screen');
+            },
             child: const Text('ready'),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(errors, hasLength(1));
+      expect(errors.single, isA<ApiException>());
+      expect(shown.last, same(errors.single));
       expect(find.text('error screen'), findsOneWidget);
       expect(find.text('ready'), findsNothing);
     });
@@ -664,6 +669,33 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('error'), findsOneWidget);
+    });
+
+    testWidgets(
+        'ZenmanageFlagBuilder without a defaultValue still gets an error after '
+        'a failed load', (tester) async {
+      final zenmanage = _FakeZenmanage(rulesJson: '', shouldFail: true);
+      Object? error;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ZenmanageProvider(
+            zenmanage: zenmanage,
+            child: ZenmanageFlagBuilder(
+              flagKey: 'new-dashboard',
+              builder: (_, snapshot) {
+                error = snapshot.error;
+                return Text(snapshot.hasError ? 'error' : 'loading');
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('error'), findsOneWidget);
+      expect(error, isA<FlagNotFoundException>());
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('ZenmanageFlagBuilder infers the default value type for the fallback flag',
