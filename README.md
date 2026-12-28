@@ -131,6 +131,9 @@ seconds, or after the cache TTL if that is shorter, and shows `child` once the
 rules are loaded. For a Retry button, call `zenmanage.initialize()` and handle
 the `ApiException` it can throw. If it works, `child` appears by itself.
 
+If you replace `zenmanage` during the first load or while the error screen is
+shown, the new client is loaded at once and the old one's result is ignored.
+
 ## Common Use Cases
 
 ### Roll Out a New Feature Gradually
@@ -302,7 +305,7 @@ final zenmanage = Zenmanage(
 
 `withCache()` takes any class that implements `Cache`. `setRules()` gets the rules file as the API sent it, with one more field, `zenmanage_asked_at`: when the API was asked for it, in Unix seconds. Store the text as it is. An entry without that field is fine too.
 
-A cache that throws, returns `false` from `setRules()`, or takes longer than 10 seconds doesn't break a flag read. The rules stay in memory and the SDK logs a warning.
+A cache that throws, returns `false` from `setRules()`, or takes longer than 10 seconds doesn't break a flag read. The rules stay in memory and the SDK logs a warning. If the call that took too long ends later, the SDK makes sure the cache has the current rules, or none after `clearCache()`.
 
 ## Loading the Rules
 
@@ -416,7 +419,7 @@ try {
 }
 ```
 
-`statusCode` is `null` when there was no response, such as a timeout or no network. With `ZenmanageInitializer`, `onError` and `errorBuilder` get the same error. A [logger](#logging) gets one warning for every failed load, also one that a flag read started.
+`statusCode` is `null` when there was no response, such as a timeout or no network. The message can name the host of the request, but never the address of the rules file, since whoever has that can read it. With `ZenmanageInitializer`, `onError` and `errorBuilder` get the same error. A [logger](#logging) gets one warning for every failed load, also one that a flag read started.
 
 The SDK's exceptions all extend `ZenmanageException`:
 

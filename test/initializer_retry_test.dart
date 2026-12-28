@@ -265,6 +265,67 @@ void main() {
     });
   });
 
+  for (final (outcome, late) in [('works', 200), ('fails', 401)]) {
+    for (final isDown in [false, true]) {
+      testWidgets(
+          'a client replaced during the first load, which $outcome late, does '
+          'not count when the new one ${isDown ? 'fails' : 'works'}',
+          (tester) async {
+        await withApi(() async {
+          final old = gate = Completer<void>();
+          status = late;
+          await tester.pumpWidget(app(client()));
+          await pass(tester, Duration.zero);
+          expect(loads, 1);
+
+          final other = gate = Completer<void>();
+          status = isDown ? 403 : 200;
+          await tester.pumpWidget(app(client()));
+          await pass(tester, Duration.zero);
+          expect(loads, 2, reason: 'the new client starts at once');
+
+          old.complete();
+          await pass(tester, Duration.zero);
+          expect(find.text('loading'), findsOneWidget);
+          expect(errors, isEmpty);
+
+          other.complete();
+          await pass(tester, Duration.zero);
+          if (isDown) {
+            expect(find.textContaining('403'), findsOneWidget);
+            expect(errors.single.toString(), contains('403'));
+          } else {
+            expect(find.text('app'), findsOneWidget);
+            expect(errors, isEmpty);
+          }
+        });
+      });
+
+      testWidgets(
+          'the old load, which $outcome, can end after the new one '
+          '${isDown ? 'failed' : 'worked'}', (tester) async {
+        await withApi(() async {
+          final old = gate = Completer<void>();
+          status = late;
+          await tester.pumpWidget(app(client()));
+          await pass(tester, Duration.zero);
+
+          gate = null;
+          status = isDown ? 403 : 200;
+          await tester.pumpWidget(app(client()));
+          await pass(tester, Duration.zero);
+          final shown = isDown ? find.textContaining('403') : find.text('app');
+          expect(shown, findsOneWidget);
+
+          old.complete();
+          await pass(tester, Duration.zero);
+          expect(shown, findsOneWidget);
+          expect(errors, hasLength(isDown ? 1 : 0));
+        });
+      });
+    }
+  }
+
   testWidgets('an onError that throws does not stop it', (tester) async {
     await withApi(() async {
       final uncaught = <Object>[];

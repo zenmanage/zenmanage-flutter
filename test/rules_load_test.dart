@@ -570,6 +570,8 @@ void main() {
 
       String? starter;
       unawaited(versionOf(manager).then((value) => starter = value));
+      expect(await versionOf(manager), 'v1', reason: 'the others get it now');
+      expect(starter, isNull);
       await tester.pump(const Duration(seconds: 11));
 
       expect(starter, 'v1');

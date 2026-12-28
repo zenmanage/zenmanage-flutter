@@ -431,4 +431,191 @@ void main() {
       expect(isCleared, isTrue);
     });
   });
+
+  group('a call to the cache that ends after its time limit:', () {
+    late TestCache cache;
+    late FlagManager manager;
+
+    setUp(() {
+      cache = TestCache();
+      manager = managerOf(api, cache: cache, ttl: 60, logger: logger);
+    });
+
+    /// Loads v1 with a save that is given up. It takes effect when the returned
+    /// completer completes. Later saves work.
+    Future<Completer<void>> giveUpSave(WidgetTester tester) async {
+      final end = Completer<void>();
+      cache.onSet = (rules) async {
+        cache.onSet = null;
+        await end.future;
+        return cache.store(rules);
+      };
+      final read = versionOf(manager);
+      await tester.pump(const Duration(seconds: 11));
+      expect(await read, 'v1');
+      return end;
+    }
+
+    /// The same for clearing the cache.
+    Future<Completer<void>> giveUpClear(WidgetTester tester) async {
+      final end = Completer<void>();
+      cache.onClear = () async {
+        cache.onClear = null;
+        await end.future;
+        cache.saved = null;
+      };
+      final outcome = expectLater(
+        manager.clearCache(),
+        throwsA(isA<CacheException>()),
+      );
+      await tester.pump(const Duration(seconds: 11));
+      await outcome;
+      return end;
+    }
+
+    Future<void> load(String version) async {
+      clock.advance(const Duration(seconds: 61));
+      api.succeed(version);
+      expect(await versionOf(manager), version);
+    }
+
+    testWidgets('a save after clearCache() leaves nothing saved',
+        (tester) async {
+      final end = await giveUpSave(tester);
+      await manager.clearCache();
+
+      end.complete();
+      await tester.pump();
+      expect(cache.saved, isNull);
+    });
+
+    testWidgets('a save after a newer one leaves the newer rules',
+        (tester) async {
+      final end = await giveUpSave(tester);
+      await load('v2');
+      expect(cache.content.$1, 'v2');
+
+      end.complete();
+      await tester.pump();
+      expect(cache.content, ('v2', clock.unixSeconds));
+    });
+
+    testWidgets('a save after a newer one, with the clock set back between',
+        (tester) async {
+      final end = await giveUpSave(tester);
+      clock.wallTime -= const Duration(seconds: 10).inMilliseconds;
+      await manager.clearCache();
+      api.succeed('v2');
+      expect(await versionOf(manager), 'v2');
+
+      end.complete();
+      await tester.pump();
+      expect(cache.content.$1, 'v2');
+    });
+
+    testWidgets('clearing it after a newer save leaves the newer rules',
+        (tester) async {
+      final end = await giveUpClear(tester);
+      await load('v2');
+      expect(cache.content.$1, 'v2');
+
+      end.complete();
+      await tester.pump();
+      expect(cache.content.$1, 'v2');
+    });
+
+    testWidgets('what puts it right is checked too', (tester) async {
+      final end = await giveUpSave(tester);
+      await load('v2');
+      // Saving v2 again is just as slow, and v3 is loaded meanwhile.
+      final secondEnd = Completer<void>();
+      cache.onSet = (rules) async {
+        cache.onSet = null;
+        await secondEnd.future;
+        return cache.store(rules);
+      };
+      end.complete();
+      await tester.pump(const Duration(seconds: 20));
+      await load('v3');
+
+      secondEnd.complete();
+      await tester.pump();
+      expect(cache.content.$1, 'v3');
+    });
+
+    testWidgets('rules that something else saved later stay', (tester) async {
+      final end = await giveUpSave(tester);
+      await load('v2');
+      final newer = savedFile('other', askedAt: clock.unixSeconds + 1);
+      cache.onGet = () async => newer;
+      final saves = <String>[];
+      cache.onSet = (rules) async {
+        saves.add(rules);
+        return true;
+      };
+
+      end.complete();
+      await tester.pump();
+      expect(saves, isEmpty);
+    });
+
+    testWidgets('one that left the right rules changes nothing',
+        (tester) async {
+      final end = await giveUpSave(tester);
+      cache.onSet = (_) => fail('no need to save them again');
+
+      end.complete();
+      await tester.pump();
+      expect(cache.content.$1, 'v1');
+      expect(logger.warnings, ['Failed to save the rules']);
+    });
+
+    testWidgets('cleared rules are not read back from it', (tester) async {
+      cache.saved = savedFile('v0', askedAt: clock.unixSeconds - 1);
+      await giveUpClear(tester);
+      api.fail();
+
+      expect(await versionOf(manager), 'default');
+    });
+
+    for (final (name, isClear) in [('a save', false), ('clearing', true)]) {
+      testWidgets('$name that fails late is not an unhandled error',
+          (tester) async {
+        final end = Completer<Never>();
+        Future<Never> call() {
+          cache
+            ..onSet = null
+            ..onClear = null;
+          return end.future;
+        }
+
+        if (isClear) {
+          cache.onClear = call;
+          unawaited(manager.clearCache().then((_) {}, onError: (_) {}));
+        } else {
+          cache.onSet = (_) => call();
+          unawaited(versionOf(manager));
+        }
+        await tester.pump(const Duration(seconds: 11));
+        await load('v2');
+
+        // An unhandled error fails this test.
+        end.completeError(StateError('late'));
+        await tester.pump();
+        expect(cache.content.$1, 'v2');
+      });
+    }
+
+    testWidgets('a cache that also fails to be put right logs a warning',
+        (tester) async {
+      final end = await giveUpSave(tester);
+      await manager.clearCache();
+      logger.warnings.clear();
+      cache.onClear = () => throw StateError('broken');
+
+      end.complete();
+      await tester.pump();
+      expect(logger.warnings, ['Failed to clear the rules']);
+    });
+  });
 }

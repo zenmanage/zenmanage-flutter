@@ -91,6 +91,10 @@ class RuleStore {
   /// failed to save what replaced them.
   final Set<int> _replacedTimes = {};
 
+  /// The writes to the cache that took too long and haven't been put right yet.
+  /// See [_putRight].
+  int _lateWrites = 0;
+
   /// How often [clear] was called.
   int _clears = 0;
 
@@ -251,7 +255,7 @@ class RuleStore {
         if (!isRulesBody(json)) {
           throw ApiException('Rules response is not a valid rules file');
         }
-        rules = _Rules(json, askedAt);
+        rules = _Rules(withAskedAt(json, askedAt), askedAt);
       } catch (error, stackTrace) {
         await _fail(load, error, stackTrace);
         return;
@@ -361,8 +365,7 @@ class RuleStore {
       if (isUnwanted()) return;
 
       _saving = saving;
-      final json = withAskedAt(rules.json, rules.askedAt!);
-      if (!await _withinLimit(() => _cache.setRules(json))) {
+      if (!await _write(() => _cache.setRules(rules.json), rules)) {
         _reportCacheFailure(load, 'Failed to save the rules', 'not accepted');
       }
     } catch (error) {
@@ -376,16 +379,19 @@ class RuleStore {
   /// The saved rules, or null if there are none that can be used.
   ///
   /// A cache that can't be read counts as an empty one. So does one that is
-  /// being cleared, or was while it was read.
+  /// being cleared, or was while it was read. And when there are no rules in
+  /// memory, so does one with a late write: its rules can be cleared ones.
   Future<_Rules?> _readCache(_Load load) async {
     final clears = _clears;
+    final hadLateWrite = _lateWrites > 0;
     try {
-      final saved = await _withinLimit(_cache.getRules);
-      if (saved == null || clears != _clears || _clearing > 0) return null;
-      final body = decodeRulesBody(saved);
-      return body == null
+      final saved = await _savedRules();
+      final hasLateWrite = hadLateWrite || _lateWrites > 0;
+      return clears != _clears ||
+              _clearing > 0 ||
+              (hasLateWrite && _state.rules == null)
           ? null
-          : _Rules(saved, _readTime(body[askedAtField], _clock.wallTime));
+          : saved;
     } catch (error) {
       load.cacheTimedOut = error is TimeoutException;
       _reportCacheFailure(
@@ -394,6 +400,76 @@ class RuleStore {
         _messageOf(error),
       );
       return null;
+    }
+  }
+
+  Future<_Rules?> _savedRules() async {
+    final saved = await _withinLimit(_cache.getRules);
+    final body = saved == null ? null : decodeRulesBody(saved);
+    return body == null
+        ? null
+        : _Rules(saved!, _readTime(body[askedAtField], _clock.wallTime));
+  }
+
+  /// Makes a [call] that leaves [rules] in the cache, or none if that is null.
+  ///
+  /// A call that takes too long is given up, but it can't be cancelled, and can
+  /// still change the cache when newer rules are saved or the rules are cleared.
+  Future<T> _write<T>(Future<T> Function() call, _Rules? rules) {
+    late final Future<T> write;
+    return _withinLimit(
+      () => write = call(),
+      onTimeout: () => unawaited(_putRight(write, rules)),
+    );
+  }
+
+  /// Waits for a [write] that was given up, however long it takes. If it left
+  /// something else in the cache than what this store has by then, that is
+  /// written again. Never throws.
+  ///
+  /// These writes have no time limit, and each is checked in the same way when
+  /// it ends. So whatever overlaps, the last word is what the store has.
+  Future<void> _putRight(Future<Object?> write, _Rules? written) async {
+    _lateWrites++;
+    try {
+      await write;
+    } catch (_) {
+      // It was reported when it was given up.
+    }
+    while (!identical(written, _state.rules)) {
+      final replacedTime = written?.askedAt;
+      if (replacedTime != null) _replacedTimes.add(replacedTime);
+      written = _state.rules;
+      await _writeAgain(written);
+    }
+    _lateWrites--;
+  }
+
+  Future<void> _writeAgain(_Rules? rules) async {
+    try {
+      if (rules == null) {
+        await _cache.clear();
+        return;
+      }
+      _Rules? saved;
+      try {
+        saved = await _savedRules();
+      } catch (_) {
+        // Like an empty one.
+      }
+      // As in _save(), rules that something else asked for later stay.
+      if (saved != null && _isNewer(saved, rules)) return;
+      if (!identical(rules, _state.rules)) return;
+      if (!await _cache.setRules(rules.json)) {
+        _logger.warn('Failed to save the rules', {'error': 'not accepted'});
+      }
+    } catch (error) {
+      _logger.warn(
+        rules == null
+            ? 'Failed to clear the rules'
+            : 'Failed to save the rules',
+        {'error': _messageOf(error)},
+      );
     }
   }
 
@@ -439,7 +515,7 @@ class RuleStore {
           // The cache doesn't answer. Clearing it may still work.
         }
       }
-      await _withinLimit(_cache.clear);
+      await _write(_cache.clear, null);
     } on TimeoutException catch (error) {
       throw CacheException('Failed to clear the rules: ${_messageOf(error)}');
     } finally {
@@ -450,11 +526,18 @@ class RuleStore {
     }
   }
 
-  static Future<T> _withinLimit<T>(Future<T> Function() call) => call().timeout(
+  static Future<T> _withinLimit<T>(
+    Future<T> Function() call, {
+    void Function()? onTimeout,
+  }) =>
+      call().timeout(
         cacheTimeout,
-        onTimeout: () => throw TimeoutException(
-          'The cache took longer than ${cacheTimeout.inSeconds} seconds',
-        ),
+        onTimeout: () {
+          onTimeout?.call();
+          throw TimeoutException(
+            'The cache took longer than ${cacheTimeout.inSeconds} seconds',
+          );
+        },
       );
 
   static String _messageOf(Object error) => switch (error) {
@@ -469,6 +552,7 @@ class RuleStore {
 class _Rules {
   const _Rules(this.json, this.askedAt);
 
+  /// The file as it is saved, with the time in it.
   final String json;
   final int? askedAt;
 
