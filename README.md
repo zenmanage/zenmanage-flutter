@@ -26,7 +26,7 @@ Add this to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  zenmanage: ^2.0.0
+  zenmanage: ^3.0.0
 ```
 
 Then run:
