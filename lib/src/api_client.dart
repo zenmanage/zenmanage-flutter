@@ -9,6 +9,7 @@ import 'config/environment_token.dart';
 import 'context/context.dart';
 import 'exceptions/exceptions.dart';
 import 'logging/logger.dart';
+import 'logging/safe_logger.dart';
 import 'rules_body.dart';
 import 'version.dart';
 
@@ -28,7 +29,7 @@ class ApiClient {
         _apiEndpoint = apiEndpoint ?? 'https://api.zenmanage.com',
         _sdkVersion = sdkVersion ?? zenmanageSdkVersion,
         _clientAgent = clientAgent ?? 'zenmanage-flutter',
-        _logger = logger ?? const NullLogger();
+        _logger = SafeLogger(logger ?? const NullLogger());
 
   /// How many times a rules fetch is attempted before giving up. Shared with
   /// the other Zenmanage SDKs.
