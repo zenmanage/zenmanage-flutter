@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** `single()` and `all()` no longer throw an `ApiException` when the rules can't be loaded and there are none from an earlier load, in memory or saved.
+  - `single()` without a `defaultValue` now throws `FlagNotFoundException`, the same as for a flag that doesn't exist. With a `defaultValue` it still returns that value.
+  - `all()` now returns an empty list.
+  - `ZenmanageFlagBuilder` without a `defaultValue` still gives your builder a snapshot with an error. The error is now a `FlagNotFoundException`.
+
+  **Check your code if it catches `ApiException` around `single()` or `all()`.** That `catch` no longer runs, and it doesn't handle the `FlagNotFoundException` that `single()` throws instead. Pass a `defaultValue` to `single()`, or catch `FlagNotFoundException`. After `all()`, check for an empty list, which can also mean that the environment has no flags.
+
+  **These calls no longer tell you why a load failed**, for example the HTTP status. To find out, call `initialize()`, or `prefetch()` on a flag manager, and catch the `ApiException` there: both still throw it. `ZenmanageInitializer` still passes it to `onError` and `errorBuilder`. The same goes for the `ConfigurationException` you get if you build a `Config` without `ConfigBuilder` and give it a key the SDK refuses.
+- A failed load with nothing to fall back to is now logged once, as the warning `Failed to load rules, falling back to defaults` with the error and its HTTP status. It comes after the warnings for each attempt. Pass a logger to `ConfigBuilder.withLogger()` to get it.
+
+### Fixed
+- Saved rules that can't be read (the device's storage fails, or your own `Cache` throws) now count as no saved rules, and a warning is logged. Before, `all()` and `single()` threw the cache's error, or `single()` served your default, even when there were rules in memory. `initialize()` threw it too, instead of the `ApiException` that says why the load failed.
+
 ## 2.2.0
 
 Released on 2026-12-20.

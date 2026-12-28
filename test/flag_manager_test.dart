@@ -200,13 +200,13 @@ void main() {
       expect(flag.isEnabled(), isTrue);
     });
 
-    test('rethrows the API error when there is no cached fallback and no default', () async {
+    test('throws FlagNotFoundException when there is no cached fallback and no default', () async {
       failMetadata = true;
       final manager = buildManager(cache: NullCache());
 
       await expectLater(
         manager.single('anything'),
-        throwsA(isA<ApiException>()),
+        throwsA(isA<FlagNotFoundException>()),
       );
     });
 
@@ -354,15 +354,16 @@ void main() {
         expect(await cache.getRules(), equals(good));
       });
 
-      test('throws an ApiException when there is nothing to fall back to',
-          () async {
+      test('has no flags when there is nothing to fall back to', () async {
         rawRulesBody = '<html>oops</html>';
         final manager = buildManager(cache: NullCache());
 
         await expectLater(
           manager.single('new-dashboard'),
-          throwsA(isA<ApiException>()),
+          throwsA(isA<FlagNotFoundException>()),
         );
+        expect(await manager.all(), isEmpty);
+        await expectLater(manager.prefetch(), throwsA(isA<ApiException>()));
       });
 
       test('falls back to the saved copy and leaves it as it was', () async {
@@ -395,7 +396,7 @@ void main() {
         expect(flag.isEnabled(), isFalse);
         await expectLater(
           manager.single('new-dashboard'),
-          throwsA(isA<ApiException>()),
+          throwsA(isA<FlagNotFoundException>()),
         );
       });
     });
@@ -504,7 +505,7 @@ void main() {
 
       await expectLater(
         manager.single('new-checkout'),
-        throwsA(isA<ApiException>()),
+        throwsA(isA<FlagNotFoundException>()),
       );
 
       await waitForUsageReport();

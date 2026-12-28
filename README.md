@@ -355,23 +355,40 @@ Usage reports are fire-and-forget and wait at most 5 seconds (or the request tim
 
 ## Error Handling
 
-The SDK throws typed exceptions for different error conditions:
+Flag reads don't throw API errors. When the rules can't be loaded and there are none from an earlier load, in memory or saved:
+
+* `single()` returns the `defaultValue` you pass. Without one it throws `FlagNotFoundException`, the same as for a flag that doesn't exist.
+* `singleOrDefault()` returns your default flag.
+* `all()` returns an empty list.
+
+`initialize()` is the call that tells you why a load failed. It throws an `ApiException`:
 
 ```dart
 import 'package:zenmanage/zenmanage.dart';
 
 try {
-  final flag = await zenmanage.flags().single('my-flag');
-} on ConfigurationException catch (e) {
-  print('Configuration error: ${e.message}');
+  await zenmanage.initialize();
 } on ApiException catch (e) {
-  print('API error (HTTP ${e.statusCode}): ${e.message}');
+  print('Rules not loaded (HTTP ${e.statusCode}): ${e.message}');
+}
+
+try {
+  final flag = await zenmanage.flags().single('my-flag');
 } on FlagNotFoundException catch (e) {
-  print('Flag not found: ${e.message}');
-} on ZenmanageException catch (e) {
-  print('General Zenmanage error: ${e.message}');
+  print(e.message);
 }
 ```
+
+`statusCode` is `null` when there was no response, such as a timeout or no network. With `ZenmanageInitializer`, `onError` and `errorBuilder` get the same error. A [logger](#logging) is told about every failed load, also one that a flag read started.
+
+The SDK's exceptions all extend `ZenmanageException`:
+
+| Exception | Thrown by | When |
+|---|---|---|
+| `ConfigurationException` | `ConfigBuilder.build()`, or `initialize()` if you build a `Config` without it | The environment token is missing, or isn't a mobile or client key |
+| `ApiException` | `initialize()`, `FlagManager.prefetch()` | The rules can't be loaded, and there are none from an earlier load |
+| `FlagNotFoundException` | `single()` without a `defaultValue` | The flag isn't in the rules, or there are no rules |
+| `CacheException` | `SharedPreferencesCache.initialize()`, `clearCache()` | The device's storage can't be used |
 
 ## Logging
 
@@ -525,12 +542,13 @@ Flag evaluation:
 
 ```dart
 class FlagManager {
-  Future<Flag> single(String flagKey);
+  Future<Flag> single(String flagKey, {dynamic defaultValue});
   Future<List<Flag>> all();
   Future<Flag> singleOrDefault(String flagKey, Flag defaultFlag);
   FlagManager withContext(Context context);
   FlagManager withContexts(List<Context> contexts);
   FlagManager clearContext();
+  Future<void> prefetch({List<Context>? contexts});
   Future<void> clearCache();
 }
 ```
@@ -600,11 +618,13 @@ Ensure you're using a mobile token that starts with `mob_` (or a client token th
 
 Check that the flag key matches exactly (case-sensitive). Use `singleOrDefault` or `catchError` for optional flags.
 
+You also get this error when the rules couldn't be loaded, for example without a network. Call `initialize()` to see why: it throws the `ApiException`. See [Error Handling](#error-handling).
+
 ### No cache persisting
 
 Use `SharedPreferencesCache` instead of `InMemoryCache` for persistence across app restarts.
 
-### Tests fail with API errors
+### Tests fail with "Flag not found" or API errors
 
 Use `NullCache` and provide default values with `singleOrDefault`.
 

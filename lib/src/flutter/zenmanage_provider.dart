@@ -3,6 +3,7 @@ library;
 import 'package:flutter/widgets.dart';
 
 import '../context/context.dart';
+import '../exceptions/exceptions.dart';
 import '../flag/flag.dart';
 import '../zenmanage.dart';
 
@@ -149,7 +150,12 @@ class ZenmanageFlagBuilder extends StatefulWidget {
   /// Flag key to evaluate.
   final String flagKey;
 
-  /// Optional default value used when the flag does not exist.
+  /// Optional default value used when the flag does not exist, or when the
+  /// rules can't be loaded.
+  ///
+  /// Without it, [builder] gets a snapshot whose error is a
+  /// [FlagNotFoundException] in both cases. Use [ZenmanageInitializer.onError]
+  /// to find out why the rules couldn't be loaded.
   final dynamic defaultValue;
 
   /// Optional evaluation context for this widget.

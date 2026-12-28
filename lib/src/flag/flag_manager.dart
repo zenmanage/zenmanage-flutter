@@ -10,6 +10,7 @@ import '../rules_body.dart';
 import '../cache/cache.dart';
 import '../context/context.dart';
 import '../exceptions/exceptions.dart';
+import '../logging/logger.dart';
 
 /// The rules fetched from the API, shared by a [FlagManager] and every manager
 /// forked from it so they all read (and refresh) one copy.
@@ -32,10 +33,12 @@ class FlagManager {
     required Cache cache,
     required RuleEngine ruleEngine,
     int cacheTtl = 3600,
+    ZenmanageLogger? logger,
   })  : _apiClient = apiClient,
         _cache = cache,
         _ruleEngine = ruleEngine,
         _cacheTtl = cacheTtl,
+        _logger = logger ?? const NullLogger(),
         _rules = _RulesStore();
 
   FlagManager._fork(FlagManager parent)
@@ -43,12 +46,14 @@ class FlagManager {
         _cache = parent._cache,
         _ruleEngine = parent._ruleEngine,
         _cacheTtl = parent._cacheTtl,
+        _logger = parent._logger,
         _rules = parent._rules;
 
   final ApiClient _apiClient;
   final Cache _cache;
   final RuleEngine _ruleEngine;
   final int _cacheTtl;
+  final ZenmanageLogger _logger;
   final _RulesStore _rules;
   final List<Context> _contexts = [];
 
@@ -97,6 +102,10 @@ class FlagManager {
   /// Call this during app startup to warm up the SDK before first flag access.
   /// The [contexts] are used for this fetch only; they are not kept for later
   /// reads.
+  ///
+  /// Throws [ApiException] if the rules can't be loaded and there are none from
+  /// an earlier load to serve. [single] and [all] don't, so call this (or
+  /// [Zenmanage.initialize]) to find out why a load failed.
   Future<void> prefetch({List<Context>? contexts}) async {
     await _getRulesJson(List<Context>.of(contexts ?? _contexts));
   }
@@ -109,9 +118,9 @@ class FlagManager {
   /// used) if the flag isn't in the rules, and also if the rules can't be
   /// loaded at all: an invalid key, no network, and nothing cached.
   ///
-  /// Without a [defaultValue]:
-  /// Throws [FlagNotFoundException] if the flag doesn't exist.
-  /// Throws [ApiException] if the API request fails and no cached rules exist.
+  /// Without a [defaultValue], throws [FlagNotFoundException] in both cases. It
+  /// never throws the error that made the load fail: that is logged, and
+  /// [prefetch] throws it.
   ///
   /// Example:
   /// ```dart
@@ -125,15 +134,7 @@ class FlagManager {
     // contexts must not change under it if this manager is reused meanwhile.
     final contexts = List<Context>.of(_contexts);
 
-    // If the rules can't be loaded, serve the caller's default instead of
-    // throwing. Without a default there is nothing to serve, so surface the
-    // load error.
-    String? rules;
-    try {
-      rules = await _getRulesJson(contexts);
-    } on ZenmanageException {
-      if (defaultValue == null) rethrow;
-    }
+    final rules = await _rulesForRead(contexts);
 
     final flag = rules == null
         ? null
@@ -193,8 +194,10 @@ class FlagManager {
 
   /// Retrieves all available flags
   ///
-  /// Returns a list of all flags from the rules.
-  /// Throws [ApiException] if the API request fails and no cached rules exist.
+  /// Returns a list of all flags from the rules. The list is empty if the rules
+  /// have no flags, and also if they can't be loaded and there are none from an
+  /// earlier load to serve. It doesn't throw then: the failure is logged, and
+  /// [prefetch] throws it.
   ///
   /// Example:
   /// ```dart
@@ -205,7 +208,8 @@ class FlagManager {
   /// ```
   Future<List<Flag>> all() async {
     final contexts = List<Context>.of(_contexts);
-    final rules = await _getRulesJson(contexts);
+    final rules = await _rulesForRead(contexts);
+    if (rules == null) return [];
 
     return _ruleEngine.evaluateAllFlags(
       rulesJson: rules,
@@ -214,6 +218,8 @@ class FlagManager {
   }
 
   /// Retrieves a flag, or returns a default if not found
+  ///
+  /// [defaultFlag] is also returned if the rules can't be loaded.
   ///
   /// Useful when you want a default value instead of an exception.
   ///
@@ -241,7 +247,23 @@ class FlagManager {
     _rules.lastFetchTime = null;
   }
 
+  /// The rules to evaluate a flag with, or null if there are none to serve.
+  ///
+  /// A read never throws because of a failed load, whatever the error: one that
+  /// comes from the app's own [Cache] or logger must not break a flag read
+  /// either. [_getRulesJson] has logged the error, and [prefetch] throws it.
+  Future<String?> _rulesForRead(List<Context> contexts) async {
+    try {
+      return await _getRulesJson(contexts);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Retrieves and caches rules from the API
+  ///
+  /// If that fails, returns the rules of an earlier load. Throws the error of
+  /// the load, after logging it, only when there are none.
   Future<String> _getRulesJson(List<Context> contexts) async {
     // Check if we have fresh cached rules
     final cached = _rules.cachedRules;
@@ -274,8 +296,8 @@ class FlagManager {
       return rulesJson;
     } catch (e) {
       // Fall back to persistent cache
-      final cachedRules = await _cache.getRules();
-      if (cachedRules != null && isRulesBody(cachedRules)) {
+      final cachedRules = await _savedRules();
+      if (cachedRules != null) {
         _rules.cachedRules = cachedRules;
         return cachedRules;
       }
@@ -285,8 +307,31 @@ class FlagManager {
       final stale = _rules.cachedRules;
       if (stale != null) return stale;
 
-      // No cache available, re-throw the error
+      // There is nothing to serve. This is logged here, where the load ends,
+      // and not in the reads that asked for it, so it is said once for a load.
+      _logger.warn('Failed to load rules, falling back to defaults', {
+        'error': _messageOf(e),
+        if (e is ApiException && e.statusCode != null)
+          'statusCode': e.statusCode,
+      });
       rethrow;
     }
   }
+
+  /// The rules in the persistent cache, or null if it has no usable ones.
+  ///
+  /// A cache that can't be read counts as an empty one. Its error must not
+  /// replace the one that made the load fail, or hide the rules in memory.
+  Future<String?> _savedRules() async {
+    try {
+      final saved = await _cache.getRules();
+      return saved != null && isRulesBody(saved) ? saved : null;
+    } catch (e) {
+      _logger.warn('Failed to read the saved rules', {'error': _messageOf(e)});
+      return null;
+    }
+  }
+
+  static String _messageOf(Object error) =>
+      error is ZenmanageException ? error.message : error.toString();
 }

@@ -4,6 +4,7 @@ library;
 import 'api_client.dart';
 import 'config/config.dart';
 import 'context/context.dart';
+import 'exceptions/exceptions.dart';
 import 'flag/flag_manager.dart';
 import 'rule_engine.dart';
 
@@ -57,6 +58,10 @@ class Zenmanage {
   /// Initializes the SDK asynchronously by prefetching rules.
   ///
   /// Use this during app startup to avoid first-render latency when checking flags.
+  ///
+  /// Throws [ApiException] if the rules can't be loaded and there are none from
+  /// an earlier load to serve. Flag reads don't: they fall back to the default
+  /// you give them.
   Future<void> initialize({List<Context>? contexts}) async {
     await _flagManager.prefetch(contexts: contexts);
   }
@@ -85,6 +90,7 @@ class Zenmanage {
       cache: config.cache,
       ruleEngine: ruleEngine,
       cacheTtl: config.cacheTtl,
+      logger: config.logger,
     );
   }
 }
