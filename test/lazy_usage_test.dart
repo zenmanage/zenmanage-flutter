@@ -105,7 +105,11 @@ void main() {
   test('the report is the one single() sends, as it was when all() was called',
       () async {
     final plans = ['pro'];
-    final attributes = <String, dynamic>{'plan': plans, 'country': 'CA'};
+    final attributes = <String, dynamic>{
+      'plan': plans,
+      'country': 'CA',
+      'nested': {'plans': plans},
+    };
     manager.withContext(Context.user(id: 'u-1', attributes: attributes));
     final flag = await text();
     final before = {
@@ -114,6 +118,9 @@ void main() {
       'attributes': {
         'plan': ['pro'],
         'country': 'CA',
+        'nested': {
+          'plans': ['pro'],
+        },
       },
     };
 

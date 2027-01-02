@@ -238,9 +238,18 @@ class FlagManager {
   static Context _copyOf(Context context) => context.copyWith(
         attributes: {
           for (final MapEntry(:key, :value) in context.attributes.entries)
-            key: value is List ? List<dynamic>.of(value) : value,
+            key: _copyOfValue(value),
         },
       );
+
+  static dynamic _copyOfValue(dynamic value) => switch (value) {
+        List() => [for (final inner in value) _copyOfValue(inner)],
+        Map() => {
+            for (final entry in value.entries)
+              entry.key: _copyOfValue(entry.value),
+          },
+        _ => value,
+      };
 
   /// Retrieves a flag, or returns a default if not found
   ///
