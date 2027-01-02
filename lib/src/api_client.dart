@@ -283,7 +283,7 @@ class ApiClient {
 
       if (context != null) {
         try {
-          headers['X-ZEN-CONTEXT'] = jsonEncode(context.toJson());
+          headers['X-ZEN-CONTEXT'] = _headerJson(_contextHeader(context));
         } catch (_) {
           // Skip the header if the context can't be encoded; still report usage.
         }
@@ -291,7 +291,7 @@ class ApiClient {
 
       if (defaultValue != null) {
         try {
-          headers['X-ZEN-DEFAULT-VALUE'] = jsonEncode({flagKey: defaultValue});
+          headers['X-ZEN-DEFAULT-VALUE'] = _headerJson({flagKey: defaultValue});
         } catch (_) {
           // Skip the header if the default value can't be encoded; still report usage.
         }
@@ -315,6 +315,32 @@ class ApiClient {
       });
     }
   }
+
+  /// JSON for a header. An HTTP header can't have characters outside ASCII, so they
+  /// are escaped (`\u0141`), which JSON reads back as the same text.
+  static String _headerJson(Object value) => jsonEncode(value).replaceAllMapped(
+        RegExp(r'[^\x00-\x7e]'),
+        (match) => '\\u${match[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}',
+      );
+
+  /// The context in the format the API reads, which has the attributes as a list:
+  /// `[{"key": "country", "values": [{"value": "US"}]}]`. Values are sent as the
+  /// text that targeting rules compare. One that is null counts as not set.
+  static Map<String, dynamic> _contextHeader(Context context) => {
+        ...context.toJson(),
+        if (context.attributes.isNotEmpty)
+          'attributes': [
+            for (final MapEntry(:key, :value) in context.attributes.entries)
+              if (value != null)
+                {
+                  'key': key,
+                  'values': [
+                    for (final single in value is List ? value : [value])
+                      if (single != null) {'value': '$single'},
+                  ],
+                },
+          ],
+      };
 
   /// Validates the environment token format
   void _validateToken() => validateEnvironmentToken(_environmentToken);

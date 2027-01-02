@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A flag from `all()` reports usage the first time its value is read, with the context from when `all()` was called. Before, flags read through `all()` were never reported. Calling `all()` still reports nothing, and neither does comparing or printing its flags. Code that reads the value of every flag marks every flag as used.
 
+### Fixed
+
+- Usage reports for a context with attributes are no longer lost. The SDK sent the attributes in a format that the API refused, so the flag's usage didn't update. Flag values were not affected, and `Context.toJson()` hasn't changed. (ZEN-2859)
+- Usage reports are no longer lost when the context, or the default value, has characters outside ASCII, such as `Zoë`. (ZEN-2859)
+
 ## 3.0.0
 
 Released on 2026-12-28.

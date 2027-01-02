@@ -283,6 +283,73 @@ void main() {
       expect(body.containsKey('context'), isFalse);
     });
 
+    test('sends the context attributes as a list of keys and values', () async {
+      final client = ApiClient(environmentToken: 'mob_test', apiEndpoint: endpoint);
+
+      await client.reportUsage(
+        flagKey: 'new-ui',
+        flagValue: true,
+        context: Context.user(
+          id: 'u1',
+          name: 'Ann',
+          attributes: {
+            'country': 'US',
+            'teams': ['red', 'blue'],
+            'age': 42,
+            'score': 1.5,
+            'beta': true,
+            'nickname': null,
+            'mixed': [1, null, false],
+            'none': <String>[],
+          },
+        ),
+      );
+
+      expect(
+        capturedHeaders.first.value('X-ZEN-CONTEXT'),
+        equals('{"type":"user","identifier":"u1","name":"Ann","attributes":['
+            '{"key":"country","values":[{"value":"US"}]},'
+            '{"key":"teams","values":[{"value":"red"},{"value":"blue"}]},'
+            '{"key":"age","values":[{"value":"42"}]},'
+            '{"key":"score","values":[{"value":"1.5"}]},'
+            '{"key":"beta","values":[{"value":"true"}]},'
+            '{"key":"mixed","values":[{"value":"1"},{"value":"false"}]},'
+            '{"key":"none","values":[]}]}'),
+      );
+    });
+
+    test('sends text outside ASCII in the context and the default value', () async {
+      final client = ApiClient(environmentToken: 'mob_test', apiEndpoint: endpoint);
+
+      await client.reportUsage(
+        flagKey: 'greeting',
+        flagValue: 'Grüße',
+        defaultValue: 'Grüße',
+        context: Context.user(id: 'u1', name: 'Zoë 😀', attributes: {'city': 'Łódź'}),
+      );
+
+      expect(capturedHeaders, hasLength(1));
+      final context = capturedHeaders.first.value('X-ZEN-CONTEXT')!;
+      expect(context, contains(r'{"value":"\u0141\u00f3d\u017a"}'));
+      expect(jsonDecode(context), {
+        'type': 'user',
+        'identifier': 'u1',
+        'name': 'Zoë 😀',
+        'attributes': [
+          {
+            'key': 'city',
+            'values': [
+              {'value': 'Łódź'},
+            ],
+          },
+        ],
+      });
+      expect(
+        jsonDecode(capturedHeaders.first.value('X-ZEN-DEFAULT-VALUE')!),
+        {'greeting': 'Grüße'},
+      );
+    });
+
     test('omits the context header when no context is provided', () async {
       final client = ApiClient(environmentToken: 'mob_test', apiEndpoint: endpoint);
 
