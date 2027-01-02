@@ -198,6 +198,9 @@ class FlagManager {
   /// earlier load to serve. It doesn't throw then: the failure is logged, and
   /// [prefetch] throws it.
   ///
+  /// This reports no usage. Each flag reports it once, when its value is first
+  /// read, with the context of this call.
+  ///
   /// Example:
   /// ```dart
   /// final flags = await zenmanage.flags().all();
@@ -210,11 +213,34 @@ class FlagManager {
     final rules = await _rules.rulesForRead(contexts);
     if (rules == null) return [];
 
-    return _ruleEngine.evaluateAllFlags(
+    final flags = _ruleEngine.evaluateAllFlags(
       rulesJson: rules,
       contexts: contexts.isNotEmpty ? contexts : null,
     );
+
+    // A copy, because the app can change the attributes before it reads a flag.
+    final context = contexts.isNotEmpty ? _copyOf(contexts.first) : null;
+    return [for (final flag in flags) _reportingWhenRead(flag, context)];
   }
+
+  Flag _reportingWhenRead(Flag flag, Context? context) {
+    final value = flag.value;
+    return reportingWhenRead(
+      flag,
+      () => unawaited(_apiClient.reportUsage(
+        flagKey: flag.key,
+        flagValue: value,
+        context: context,
+      )),
+    );
+  }
+
+  static Context _copyOf(Context context) => context.copyWith(
+        attributes: {
+          for (final MapEntry(:key, :value) in context.attributes.entries)
+            key: value is List ? List<dynamic>.of(value) : value,
+        },
+      );
 
   /// Retrieves a flag, or returns a default if not found
   ///
