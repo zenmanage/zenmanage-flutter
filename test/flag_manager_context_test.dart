@@ -106,8 +106,8 @@ void main() {
       api.releaseAll();
       await Future.wait([first, second]);
 
-      expect(api.reportedContexts.first, equals(alice));
-      expect(api.reportedContexts.last, equals(bob));
+      // The read that shares the load can finish before the one that started it.
+      expect(api.reportedContexts, unorderedEquals(<Context?>[alice, bob]));
     });
 
     test('all() keeps the context it started with when its manager is reused',

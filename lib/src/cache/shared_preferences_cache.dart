@@ -9,7 +9,13 @@ import 'cache.dart';
 /// Cache implementation using Flutter's SharedPreferences
 ///
 /// Suitable for Flutter mobile apps. Persists rules to the device's
-/// local storage for quick subsequent app launches.
+/// local storage. An app that starts while the API can't be reached uses them,
+/// however old they are.
+///
+/// Each isolate reads the device's storage once, and doesn't see what another
+/// isolate or process saves after that. If several save rules, the last one
+/// wins. The plugin can read the storage again, but that could undo a change the
+/// app makes to its own preferences at the same moment, so this class doesn't.
 final class SharedPreferencesCache implements Cache {
   /// Creates a new SharedPreferencesCache
   ///

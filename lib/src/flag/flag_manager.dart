@@ -4,19 +4,13 @@ library;
 import 'dart:async';
 
 import 'flag.dart';
+import 'rule_store.dart';
 import '../api_client.dart';
 import '../rule_engine.dart';
-import '../rules_body.dart';
 import '../cache/cache.dart';
 import '../context/context.dart';
 import '../exceptions/exceptions.dart';
-
-/// The rules fetched from the API, shared by a [FlagManager] and every manager
-/// forked from it so they all read (and refresh) one copy.
-class _RulesStore {
-  String? cachedRules;
-  DateTime? lastFetchTime;
-}
+import '../logging/logger.dart';
 
 /// Manages feature flag evaluation
 ///
@@ -32,28 +26,30 @@ class FlagManager {
     required Cache cache,
     required RuleEngine ruleEngine,
     int cacheTtl = 3600,
+    ZenmanageLogger? logger,
   })  : _apiClient = apiClient,
-        _cache = cache,
         _ruleEngine = ruleEngine,
-        _cacheTtl = cacheTtl,
-        _rules = _RulesStore();
+        _rules = RuleStore(
+          apiClient: apiClient,
+          cache: cache,
+          cacheTtl: cacheTtl,
+          logger: logger ?? const NullLogger(),
+        ) {
+    ruleStores[this] = _rules;
+  }
 
   FlagManager._fork(FlagManager parent)
       : _apiClient = parent._apiClient,
-        _cache = parent._cache,
         _ruleEngine = parent._ruleEngine,
-        _cacheTtl = parent._cacheTtl,
         _rules = parent._rules;
 
   final ApiClient _apiClient;
-  final Cache _cache;
   final RuleEngine _ruleEngine;
-  final int _cacheTtl;
-  final _RulesStore _rules;
+  final RuleStore _rules;
   final List<Context> _contexts = [];
 
-  /// Returns a new manager with no context that shares this manager's rules
-  /// and caches.
+  /// Returns a new manager with no context that shares this manager's rules,
+  /// their load and the wait after a failed one.
   ///
   /// Each read should use its own manager, so that its context can't be
   /// replaced by another read that is in flight at the same time. This is what
@@ -97,21 +93,33 @@ class FlagManager {
   /// Call this during app startup to warm up the SDK before first flag access.
   /// The [contexts] are used for this fetch only; they are not kept for later
   /// reads.
-  Future<void> prefetch({List<Context>? contexts}) async {
-    await _getRulesJson(List<Context>.of(contexts ?? _contexts));
-  }
+  ///
+  /// It makes no request while the rules in memory are good, or while a load is
+  /// in progress: it shares the result of that one.
+  ///
+  /// Throws [ApiException] if the rules can't be loaded and there are none from
+  /// an earlier load to serve. [single] and [all] don't, so call this (or
+  /// [Zenmanage.initialize]) to find out why a load failed. When there are no
+  /// rules at all, it tries again each time you call it, also in the 30 seconds
+  /// after a failed load in which flag reads don't. So you can call it from a
+  /// Retry button.
+  Future<void> prefetch({List<Context>? contexts}) =>
+      _rules.prefetch(List<Context>.of(contexts ?? _contexts));
 
   /// Evaluates a single flag by key
   ///
-  /// Fetches rules from the API if not cached, then evaluates locally.
+  /// Fetches rules from the API if they are due, then evaluates locally. They
+  /// are due when there are none yet, and after the cache TTL. After a failed
+  /// load, no read asks for them for 30 seconds, or for the cache TTL if that is
+  /// shorter. Until then reads use the old rules, or the defaults.
   ///
   /// When [defaultValue] is given, it is returned (and reported as the default
   /// used) if the flag isn't in the rules, and also if the rules can't be
   /// loaded at all: an invalid key, no network, and nothing cached.
   ///
-  /// Without a [defaultValue]:
-  /// Throws [FlagNotFoundException] if the flag doesn't exist.
-  /// Throws [ApiException] if the API request fails and no cached rules exist.
+  /// Without a [defaultValue], throws [FlagNotFoundException] in both cases. It
+  /// never throws the error that made the load fail: that is logged, and
+  /// [prefetch] throws it.
   ///
   /// Example:
   /// ```dart
@@ -125,15 +133,7 @@ class FlagManager {
     // contexts must not change under it if this manager is reused meanwhile.
     final contexts = List<Context>.of(_contexts);
 
-    // If the rules can't be loaded, serve the caller's default instead of
-    // throwing. Without a default there is nothing to serve, so surface the
-    // load error.
-    String? rules;
-    try {
-      rules = await _getRulesJson(contexts);
-    } on ZenmanageException {
-      if (defaultValue == null) rethrow;
-    }
+    final rules = await _rules.rulesForRead(contexts);
 
     final flag = rules == null
         ? null
@@ -193,8 +193,10 @@ class FlagManager {
 
   /// Retrieves all available flags
   ///
-  /// Returns a list of all flags from the rules.
-  /// Throws [ApiException] if the API request fails and no cached rules exist.
+  /// Returns a list of all flags from the rules. The list is empty if the rules
+  /// have no flags, and also if they can't be loaded and there are none from an
+  /// earlier load to serve. It doesn't throw then: the failure is logged, and
+  /// [prefetch] throws it.
   ///
   /// Example:
   /// ```dart
@@ -205,7 +207,8 @@ class FlagManager {
   /// ```
   Future<List<Flag>> all() async {
     final contexts = List<Context>.of(_contexts);
-    final rules = await _getRulesJson(contexts);
+    final rules = await _rules.rulesForRead(contexts);
+    if (rules == null) return [];
 
     return _ruleEngine.evaluateAllFlags(
       rulesJson: rules,
@@ -214,6 +217,8 @@ class FlagManager {
   }
 
   /// Retrieves a flag, or returns a default if not found
+  ///
+  /// [defaultFlag] is also returned if the rules can't be loaded.
   ///
   /// Useful when you want a default value instead of an exception.
   ///
@@ -234,59 +239,14 @@ class FlagManager {
     }
   }
 
-  /// Clears the rules cache
-  Future<void> clearCache() async {
-    await _cache.clear();
-    _rules.cachedRules = null;
-    _rules.lastFetchTime = null;
-  }
-
-  /// Retrieves and caches rules from the API
-  Future<String> _getRulesJson(List<Context> contexts) async {
-    // Check if we have fresh cached rules
-    final cached = _rules.cachedRules;
-    final fetchedAt = _rules.lastFetchTime;
-    if (cached != null &&
-        fetchedAt != null &&
-        DateTime.now().difference(fetchedAt).inSeconds < _cacheTtl) {
-      return cached;
-    }
-
-    // Try to fetch from API
-    try {
-      final response = await _apiClient.fetchRules(
-        contexts: contexts.isNotEmpty ? contexts : null,
-      );
-
-      final rulesJson = response['rules'] as String? ?? '';
-      // Check the body before it replaces anything: an unreadable file is a
-      // failed load, and the rules already in memory and saved stay.
-      if (!isRulesBody(rulesJson)) {
-        throw ApiException('Rules response is not a valid rules file');
-      }
-
-      _rules.cachedRules = rulesJson;
-      _rules.lastFetchTime = DateTime.now();
-
-      // Update persistent cache
-      await _cache.setRules(rulesJson);
-
-      return rulesJson;
-    } catch (e) {
-      // Fall back to persistent cache
-      final cachedRules = await _cache.getRules();
-      if (cachedRules != null && isRulesBody(cachedRules)) {
-        _rules.cachedRules = cachedRules;
-        return cachedRules;
-      }
-
-      // Nothing usable is saved. Keep serving the rules already in memory,
-      // without marking them fresh, so the next call tries the fetch again.
-      final stale = _rules.cachedRules;
-      if (stale != null) return stale;
-
-      // No cache available, re-throw the error
-      rethrow;
-    }
-  }
+  /// Clears the rules, in memory and saved, for this manager and all its forks
+  ///
+  /// It also ends the wait after a failed load, so the next read asks the API. If
+  /// a load is in progress, the rules it gets from the API after this call are
+  /// used and saved. What it already had is not.
+  ///
+  /// Throws what the cache throws, a [CacheException] for
+  /// [SharedPreferencesCache], or if the cache takes longer than 10 seconds. The
+  /// rules in memory are gone then too, but the saved ones may still be there.
+  Future<void> clearCache() => _rules.clear();
 }

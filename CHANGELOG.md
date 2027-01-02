@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 3.0.0
+
+Released on 2026-12-28.
+
+### Changed
+- **Breaking:** `single()` and `all()` no longer throw an `ApiException` when the rules can't be loaded and there are none from an earlier load, in memory or saved.
+  - `single()` without a `defaultValue` now throws `FlagNotFoundException`, the same as for a flag that doesn't exist. With a `defaultValue` it still returns that value.
+  - `all()` now returns an empty list.
+  - `ZenmanageFlagBuilder` without a `defaultValue` still gives your builder a snapshot with an error. The error is now a `FlagNotFoundException`.
+
+  **Check your code if it catches `ApiException` around `single()` or `all()`.** That `catch` no longer runs, and it doesn't handle the `FlagNotFoundException` that `single()` throws instead. Pass a `defaultValue` to `single()`, or catch `FlagNotFoundException`. After `all()`, check for an empty list, which can also mean that the environment has no flags.
+
+  **These calls no longer tell you why a load failed**, for example the HTTP status. To find out, call `initialize()`, or `prefetch()` on a flag manager, and catch the `ApiException` there: both still throw it. `ZenmanageInitializer` still passes it to `onError` and `errorBuilder`. The same goes for the `ConfigurationException` you get if you build a `Config` without `ConfigBuilder` and give it a key the SDK refuses.
+- Each failed load now logs one warning with the error and its HTTP status, however many reads it serves: `Failed to load rules, falling back to defaults`, or `Failed to load rules, keeping the old rules` when there are rules from an earlier load. It comes after the warnings for each attempt. Pass a logger to `ConfigBuilder.withLogger()` to get it.
+- After a failed load, flag reads don't ask the API again for 30 seconds, or for the cache TTL if that is shorter. Until then they use the old rules, or your defaults if there are none. `initialize()` and `prefetch()` try again at once when there are no rules, so you can call them from a Retry button. With rules in memory they make no request in those 30 seconds. (ZEN-2334)
+- While `ZenmanageInitializer` shows your `errorBuilder`, it tries again after those 30 seconds, and shows `child` once the rules are loaded. It also does so when another call loads them. Before, the error screen stayed until the app was restarted. `onError` is still called once, for the first failure. If a later try fails, `errorBuilder` is built again with the new error. (ZEN-2334)
+- During a reload, only the read that started it waits. All others use the old rules at once. Before, each of them made its own request and waited for that. (ZEN-2334)
+- The rules are saved with the time the API was asked for them, in the field `zenmanage_asked_at` of the saved JSON. If you wrote your own `Cache`, `setRules()` gets the file with that field. The key of `SharedPreferencesCache` stays the same, and 2.2.0 can read the entry after a downgrade. (ZEN-2334)
+- `clearCache()` clears the rules in memory also when the cache throws, and it ends the wait after a failed load. It throws a `CacheException` if the cache takes longer than 10 seconds. (ZEN-2334)
+
+### Fixed
+- Saved rules that can't be read (the device's storage fails, or your own `Cache` throws) now count as no saved rules, and a warning is logged. Before, `all()` and `single()` threw the cache's error, or `single()` served your default, even when there were rules in memory. `initialize()` threw it too, instead of the `ApiException` that says why the load failed.
+- An outage of the API no longer makes every flag read ask it again, up to three times, and wait for it. (ZEN-2334)
+- Reads at the same time no longer each load the rules for themselves. They share one load, and so do all managers from `flags()` and `fork()`. (ZEN-2334)
+- Saved rules that are used because the API can't be reached now count as loaded. Before, every later read asked the API again. (ZEN-2334)
+- When saving the rules fails, the rules that were just loaded stay in use. Before, older saved rules could replace them for a whole cache TTL. The SDK logs a warning, also when `setRules()` of your own `Cache` returns `false`. (ZEN-2334)
+- A cache that never answers no longer blocks flag reads. The SDK waits 10 seconds for it, logs a warning and goes on without it. (ZEN-2334)
+- A call to the cache that ends after those 10 seconds no longer leaves old rules saved. The SDK saves the current ones again, or clears the cache again if you called `clearCache()`. (ZEN-2334)
+- `ZenmanageInitializer` starts with the new client at once when you replace `zenmanage` during the first load. Before, the old client's result decided what was shown, and its failure went to `onError`. (ZEN-2334)
+- Error messages and log entries no longer contain the address of the rules file, which gives access to it. They name the host at most, and still say why the request failed. `ApiException.originalError` doesn't have the address either: when the request for the rules file fails, it is now a `ClientException` from `package:http` with the message and the host, so it is no longer a `SocketException`. (ZEN-2334)
+- A logger that throws no longer costs you the rules that were just loaded, and no longer replaces the error that `initialize()` throws. (ZEN-2334)
+- The rules are loaded again after the cache TTL also when the device's clock was set back. (ZEN-2334)
+- A slow load no longer puts older rules back over newer ones that something else saved in the same cache. `SharedPreferencesCache` can't see what another isolate or process saved, so there the last one to save still wins. (ZEN-2334)
+
 ## 2.2.0
 
 Released on 2026-12-20.

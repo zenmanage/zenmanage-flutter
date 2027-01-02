@@ -12,6 +12,8 @@ import 'package:zenmanage/src/flag/flag.dart';
 import 'package:zenmanage/src/flag/flag_manager.dart';
 import 'package:zenmanage/src/rule_engine.dart';
 
+import 'support/rules_fixtures.dart';
+
 /// An [ApiClient] that hands the manager a fixed body without checking it.
 class _BodyApiClient extends ApiClient {
   _BodyApiClient(this.body)
@@ -200,13 +202,13 @@ void main() {
       expect(flag.isEnabled(), isTrue);
     });
 
-    test('rethrows the API error when there is no cached fallback and no default', () async {
+    test('throws FlagNotFoundException when there is no cached fallback and no default', () async {
       failMetadata = true;
       final manager = buildManager(cache: NullCache());
 
       await expectLater(
         manager.single('anything'),
-        throwsA(isA<ApiException>()),
+        throwsA(isA<FlagNotFoundException>()),
       );
     });
 
@@ -287,8 +289,10 @@ void main() {
         });
       }
 
-      test('does not count the body as fresh, so the next call fetches again',
-          () async {
+      test(
+          'does not count the body as fresh, so the rules are fetched again '
+          'after the wait', () async {
+        final clock = useTestClock();
         final cache = InMemoryCache();
         final manager = buildManager(cache: cache);
         // Nothing saved yet: the bad body must not be remembered as the rules.
@@ -300,6 +304,7 @@ void main() {
         final requestsAfterBadLoad = metadataRequests;
 
         rawRulesBody = null;
+        clock.advance(const Duration(seconds: 31));
         final recovered =
             await manager.single('new-dashboard', defaultValue: false);
 
@@ -322,15 +327,18 @@ void main() {
 
       test('does not mark the rules in memory as fresh after a bad body',
           () async {
-        final manager = buildManager(cache: NullCache(), cacheTtl: 0);
+        final clock = useTestClock();
+        final manager = buildManager(cache: NullCache());
         await manager.single('new-dashboard');
+        clock.advance(const Duration(seconds: 3601));
         rawRulesBody = '<html>oops</html>';
         await manager.single('new-dashboard');
         final afterBadLoad = metadataRequests;
 
+        clock.advance(const Duration(seconds: 31));
         await manager.single('new-dashboard');
 
-        // The stale rules were served, but the next call still fetches.
+        // The stale rules were served, but not for another cache lifetime.
         expect(metadataRequests, greaterThan(afterBadLoad));
       });
 
@@ -354,15 +362,16 @@ void main() {
         expect(await cache.getRules(), equals(good));
       });
 
-      test('throws an ApiException when there is nothing to fall back to',
-          () async {
+      test('has no flags when there is nothing to fall back to', () async {
         rawRulesBody = '<html>oops</html>';
         final manager = buildManager(cache: NullCache());
 
         await expectLater(
           manager.single('new-dashboard'),
-          throwsA(isA<ApiException>()),
+          throwsA(isA<FlagNotFoundException>()),
         );
+        expect(await manager.all(), isEmpty);
+        await expectLater(manager.prefetch(), throwsA(isA<ApiException>()));
       });
 
       test('falls back to the saved copy and leaves it as it was', () async {
@@ -395,12 +404,13 @@ void main() {
         expect(flag.isEnabled(), isFalse);
         await expectLater(
           manager.single('new-dashboard'),
-          throwsA(isA<ApiException>()),
+          throwsA(isA<FlagNotFoundException>()),
         );
       });
     });
 
-    test('recovers on the next call once the rules can be loaded again', () async {
+    test('recovers after the wait once the rules can be loaded again', () async {
+      final clock = useTestClock();
       failMetadata = true;
       final manager = buildManager(cache: NullCache());
 
@@ -408,6 +418,7 @@ void main() {
       expect(fallback.isEnabled(), isFalse);
 
       failMetadata = false;
+      clock.advance(const Duration(seconds: 31));
       final recovered = await manager.single('new-dashboard', defaultValue: false);
       expect(recovered.isEnabled(), isTrue);
     });
@@ -504,7 +515,7 @@ void main() {
 
       await expectLater(
         manager.single('new-checkout'),
-        throwsA(isA<ApiException>()),
+        throwsA(isA<FlagNotFoundException>()),
       );
 
       await waitForUsageReport();
