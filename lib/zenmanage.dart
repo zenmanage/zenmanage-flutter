@@ -7,7 +7,7 @@ library;
 export 'src/zenmanage.dart';
 export 'src/config/config.dart';
 export 'src/config/config_builder.dart';
-export 'src/flag/flag.dart';
+export 'src/flag/flag.dart' hide reportingWhenRead;
 export 'src/flag/flag_manager.dart';
 export 'src/context/context.dart';
 export 'src/cache/cache.dart';

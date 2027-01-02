@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A flag from `all()` reports usage the first time its value is read, with the context from when `all()` was called. Before, flags read through `all()` were never reported. Calling `all()` still reports nothing, and neither does comparing or printing its flags. Code that reads the value of every flag marks every flag as used.
+
 ## 3.0.0
 
 Released on 2026-12-28.

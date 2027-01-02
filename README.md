@@ -380,6 +380,8 @@ ConfigBuilder.create()
     .build()
 ```
 
+`single()` reports the flag each time you call it. `all()` reports nothing itself. Each flag it returns reports once, the first time you read its value with `value`, `isEnabled()` or one of the `as` methods.
+
 ### Request Timeout and Retries
 
 A rules request waits up to 10 seconds by default. If it fails, the SDK tries again, up to 3 attempts in total with 100ms and then 200ms of backoff. It is not retried when another attempt can't succeed: a rejected token (HTTP 401 or 403), or a 404 from the API. This is the same behavior as the other Zenmanage SDKs.
